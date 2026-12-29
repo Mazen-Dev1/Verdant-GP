@@ -63,7 +63,13 @@ input[type='range'].verdant-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
-/* Custom subtle scrollbar for settings drawer */
+/* Custom subtle scrollbar for modals and drawers */
+.verdant-scroll {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
 .verdant-scroll::-webkit-scrollbar {
   width: 5px;
 }
@@ -73,7 +79,7 @@ input[type='range'].verdant-slider::-moz-range-thumb {
 }
 
 .verdant-scroll::-webkit-scrollbar-thumb {
-  background: rgba(190, 230, 200, 0.2);
+  background: rgba(190, 230, 200, 0.25);
   border-radius: 9999px;
 }
 

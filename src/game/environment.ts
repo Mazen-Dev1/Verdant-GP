@@ -220,7 +220,8 @@ export function buildEnvironment(
     if (treePositions.length >= maxTrees) break;
   }
 
-  const isSpecialWorld = biome.surfaceType !== 'water';
+  const isSpecialWorld =
+    biome.surfaceType !== 'water' || biome.id === 'void_nebula' || biome.id === 'starlight_fjord';
   if (treePositions.length > 0) {
     const treeSides = isLowPoly ? 5 : isSpecialWorld ? 6 : 7;
     const trunkGeo = new THREE.CylinderGeometry(
@@ -246,6 +247,10 @@ export function buildEnvironment(
         ? 0x3ad916
         : biome.surfaceType === 'cyber'
         ? 0x8b2cf5
+        : biome.id === 'void_nebula'
+        ? 0x14b8a6
+        : biome.id === 'starlight_fjord'
+        ? 0x22d3ee
         : biome.surfaceType === 'ice'
         ? 0x168bb5
         : 0x000000;
@@ -429,7 +434,8 @@ export function buildEnvironment(
     weather === 'pollen' ||
     biome.surfaceType === 'lava' ||
     biome.surfaceType === 'acid' ||
-    biome.surfaceType === 'cyber'
+    biome.surfaceType === 'cyber' ||
+    biome.id === 'void_nebula'
   ) {
     const count = 260;
     const positions = new Float32Array(count * 3);

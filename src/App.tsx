@@ -32,6 +32,7 @@ import {
   saveProgress,
 } from './game/progression';
 import { MultiplayerClient, PartyRoomState } from './game/multiplayerClient';
+import { LanguageId, getTranslations, isRtlLanguage } from './game/i18n';
 import { HudOverlay } from './components/HudOverlay';
 import { SettingsDrawer, SettingsTab } from './components/SettingsDrawer';
 import { ShopModal } from './components/ShopModal';
@@ -107,6 +108,13 @@ export default function App() {
   const mpClientRef = useRef<MultiplayerClient | null>(null);
   const [summary, setSummary] = useState<RaceSummary | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  const t = getTranslations(settings.language);
+
+  useEffect(() => {
+    document.documentElement.lang = settings.language;
+    document.documentElement.dir = isRtlLanguage(settings.language) ? 'rtl' : 'ltr';
+  }, [settings.language]);
 
   const updateProgress = useCallback((updater: (prev: PlayerProgress) => PlayerProgress) => {
     setProgress((prev) => {
@@ -283,6 +291,12 @@ export default function App() {
     mpClientRef.current?.updateProfile(clean || 'ACE-01', next.selectedJetId);
   }, []);
 
+  const handleChangeLanguage = useCallback((language: LanguageId) => {
+    const next = { ...settingsRef.current, language };
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
   const handleSelectJet = useCallback(
     (jetId: string) => {
       updateProgress((prev) => {
@@ -341,28 +355,34 @@ export default function App() {
     (jetId: string) => {
       const jet = getJetSpec(jetId);
       const required = jet.adsRequired ?? 1;
-      let unlockedNow = false;
+      const snapshot = progressRef.current;
+      const already = snapshot.unlockedJetIds.includes(jetId);
+      const nextCount = (snapshot.adProgress[jetId] ?? 0) + 1;
+      const unlockedNow = !already && nextCount >= required;
+
       updateProgress((prev) => {
-        const nextCount = (prev.adProgress[jetId] ?? 0) + 1;
-        const already = prev.unlockedJetIds.includes(jetId);
-        const nowUnlocked = already || nextCount >= required;
-        if (!already && nowUnlocked) unlockedNow = true;
+        const prevCount = (prev.adProgress[jetId] ?? 0) + 1;
+        const prevAlready = prev.unlockedJetIds.includes(jetId);
+        const nowUnlocked = prevAlready || prevCount >= required;
         return {
           ...prev,
-          selectedJetId: nowUnlocked && !already ? jetId : prev.selectedJetId,
-          unlockedJetIds: nowUnlocked && !already ? [...prev.unlockedJetIds, jetId] : prev.unlockedJetIds,
-          adProgress: { ...prev.adProgress, [jetId]: nextCount },
+          selectedJetId: nowUnlocked && !prevAlready ? jetId : prev.selectedJetId,
+          unlockedJetIds:
+            nowUnlocked && !prevAlready ? [...prev.unlockedJetIds, jetId] : prev.unlockedJetIds,
+          adProgress: { ...prev.adProgress, [jetId]: prevCount },
           stats: {
             ...prev.stats,
             totalAdsWatched: prev.stats.totalAdsWatched + 1,
           },
         };
       });
+
       if (unlockedNow) {
         const next = { ...settingsRef.current, selectedJetId: jetId };
         setSettings(next);
         saveSettings(next);
         engineRef.current?.applySettings(next, true);
+        mpClientRef.current?.updateProfile(next.playerName, jetId);
       }
     },
     [updateProgress]
@@ -598,6 +618,7 @@ export default function App() {
             setPartyOpen(true);
           }}
           onChangePlayerName={handleChangePlayerName}
+          onChangeLanguage={handleChangeLanguage}
         />
       )}
 
@@ -621,8 +642,8 @@ export default function App() {
 
       {!webglError && hud.phase === 'paused' && !settingsOpen && (
         <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/52 p-4">
-          <div className="w-full max-w-[330px] rounded-2xl border border-white/14 bg-[#070d11]/95 p-6 text-center shadow-2xl shadow-black/75">
-            <h2 className="font-display text-2xl font-bold text-[#f4f8f3]">Paused</h2>
+          <div className="verdant-scroll max-h-full w-full max-w-[330px] overflow-y-auto rounded-2xl border border-white/14 bg-[#070d11]/95 p-6 text-center shadow-2xl shadow-black/75">
+            <h2 className="font-display text-2xl font-bold text-[#f4f8f3]">{t.paused}</h2>
             <div className="mt-5 flex flex-col gap-2">
               <button
                 type="button"
@@ -630,7 +651,7 @@ export default function App() {
                 className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-bold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" />
-                <span>Resume</span>
+                <span>{t.resume}</span>
               </button>
               <button
                 type="button"
@@ -638,7 +659,7 @@ export default function App() {
                 className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
               >
                 <SlidersHorizontal className="h-4 w-4 text-emerald-300" />
-                <span>Settings</span>
+                <span>{t.settings}</span>
               </button>
               <button
                 type="button"
@@ -646,7 +667,7 @@ export default function App() {
                 className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/10 text-sm font-medium text-[#dcece2]/85 transition-colors hover:bg-white/10 cursor-pointer"
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Restart</span>
+                <span>{t.restart}</span>
               </button>
               <button
                 type="button"
@@ -654,76 +675,98 @@ export default function App() {
                 className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#c8ded0]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
               >
                 <Home className="h-4 w-4" />
-                <span>Main Menu</span>
+                <span>{t.mainMenu}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {!webglError && hud.phase === 'crashed' && !settingsOpen && (
-        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/52 p-4">
-          <div className="w-full max-w-[340px] rounded-2xl border border-rose-400/26 bg-[#070b0f]/94 p-6 text-center shadow-2xl shadow-black/75">
-            <h2 className="font-display text-2xl font-bold tracking-tight text-rose-300">
-              {hud.crashReason === 'boundary'
-                ? 'Left flight zone'
-                : hud.crashReason === 'mountain'
-                ? BIOME_SPECS[settings.biome].mountainLabel
-                : BIOME_SPECS[settings.biome].hazardLabel}
-            </h2>
-            <p className="mt-1.5 text-xs text-[#d6e2ea]/72">
-              {hud.crashReason === 'boundary'
-                ? 'Returning to main menu'
-                : hud.crashReason === 'mountain'
-                ? BIOME_SPECS[settings.biome].mountainSub
-                : BIOME_SPECS[settings.biome].hazardSub}
-            </p>
-            <div className="mt-5 flex flex-col gap-2">
-              {hud.crashReason === 'boundary' ? (
-                <button
-                  type="button"
-                  onClick={handleMainMenu}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
-                >
-                  <Home className="h-4 w-4" />
-                  <span>Main Menu</span>
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleRespawn}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>Respawn (R)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRestartOrPartyRace}
-                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Restart</span>
-                  </button>
+      {!webglError && hud.phase === 'crashed' && !settingsOpen && (() => {
+        const surf = BIOME_SPECS[settings.biome].surfaceType;
+        const crashTitle =
+          hud.crashReason === 'boundary'
+            ? t.leftFlightZone
+            : hud.crashReason === 'mountain'
+            ? t.crashMountainTitle
+            : surf === 'lava'
+            ? t.crashLavaTitle
+            : surf === 'acid'
+            ? t.crashAcidTitle
+            : surf === 'ice'
+            ? t.crashIceTitle
+            : surf === 'cyber'
+            ? t.crashCyberTitle
+            : t.crashWaterTitle;
+        const crashSub =
+          hud.crashReason === 'boundary'
+            ? t.returningToMenu
+            : hud.crashReason === 'mountain'
+            ? t.crashMountainSub
+            : surf === 'lava'
+            ? t.crashLavaSub
+            : surf === 'acid'
+            ? t.crashAcidSub
+            : surf === 'ice'
+            ? t.crashIceSub
+            : surf === 'cyber'
+            ? t.crashCyberSub
+            : t.crashWaterSub;
+        return (
+          <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/52 p-4">
+            <div className="verdant-scroll max-h-full w-full max-w-[340px] overflow-y-auto rounded-2xl border border-rose-400/26 bg-[#070b0f]/94 p-6 text-center shadow-2xl shadow-black/75">
+              <h2 className="font-display text-2xl font-bold tracking-tight text-rose-300">
+                {crashTitle}
+              </h2>
+              <p className="mt-1.5 text-xs text-[#d6e2ea]/72">{crashSub}</p>
+              <div className="mt-5 flex flex-col gap-2">
+                {hud.crashReason === 'boundary' ? (
                   <button
                     type="button"
                     onClick={handleMainMenu}
-                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#c8ded0]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
                   >
                     <Home className="h-4 w-4" />
-                    <span>Main Menu</span>
+                    <span>{t.mainMenu}</span>
                   </button>
-                </>
-              )}
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleRespawn}
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      <span>{t.respawnR}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRestartOrPartyRace}
+                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      <span>{t.restart}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleMainMenu}
+                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#c8ded0]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
+                    >
+                      <Home className="h-4 w-4" />
+                      <span>{t.mainMenu}</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {!webglError && hud.phase === 'finished' && summary && !settingsOpen && !shopOpen && (
         <ResultsOverlay
           summary={summary}
+          language={settings.language}
           onRaceAgain={handleRestartOrPartyRace}
           onOpenSettings={() => setSettingsOpen(true)}
           onMainMenu={handleMainMenu}
@@ -738,6 +781,7 @@ export default function App() {
 
       {shopOpen && (
         <ShopModal
+          language={settings.language}
           progress={progress}
           onClose={() => setShopOpen(false)}
           onSelectJet={handleSelectJet}
@@ -751,6 +795,7 @@ export default function App() {
 
       {partyOpen && (
         <PartyModal
+          language={settings.language}
           playerName={settings.playerName}
           selectedJetId={progress.selectedJetId}
           settings={settings}

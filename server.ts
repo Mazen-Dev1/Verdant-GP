@@ -70,7 +70,7 @@ function sanitizeName(raw: unknown): string {
 }
 
 function sanitizeJetId(raw: unknown): string {
-  if (typeof raw === 'string' && /^f([1-9]|[1-9]\d|1\d\d|200)$/.test(raw.trim())) {
+  if (typeof raw === 'string' && /^f([1-9]|[1-9]\d|[1-4]\d\d|500)$/.test(raw.trim())) {
     return raw.trim();
   }
   return 'f1';

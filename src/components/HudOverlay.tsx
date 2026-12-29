@@ -16,7 +16,9 @@ import {
   formatOrdinal,
   formatTime,
 } from '../game/types';
+import { getTranslations, Translations } from '../game/i18n';
 import { VirtualJoystick } from './VirtualJoystick';
+import { SlideFlightPad } from './SlideFlightPad';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
@@ -46,6 +48,7 @@ function AirspeedGauge({
   lowAltitudeWarning,
   mountainWarning,
   compact,
+  t,
 }: {
   speed: number;
   maxSpeed: number;
@@ -60,6 +63,7 @@ function AirspeedGauge({
   lowAltitudeWarning: boolean;
   mountainWarning: boolean;
   compact: boolean;
+  t: Translations;
 }) {
   const multiplier = unit === 'mph' ? 2.23694 : 3.6;
   const displaySpeed = Math.round(speed * multiplier);
@@ -227,10 +231,10 @@ function AirspeedGauge({
             }
           >
             {isBoosting
-              ? 'Afterburner'
+              ? t.afterburner
               : isCoolingDown
-              ? `Cooldown ${boostCooldownSec.toFixed(1)}s`
-              : 'Boost Ready'}
+              ? `${t.cooldown} ${boostCooldownSec.toFixed(1)}s`
+              : t.boostReady}
           </span>
           <div className="flex items-center gap-1.5 font-racing text-[#e8f4ec]/80">
             <span>{boostPct}%</span>
@@ -403,6 +407,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onJoystickMove,
   onBoostButton,
 }) => {
+  const t = getTranslations(settings.language);
   const activeBiome = BIOME_SPECS[settings.biome];
   const isCompact = settings.hudStyle === 'compact';
   const fpsColor =
@@ -422,15 +427,44 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   const camLabel =
     settings.cameraMode === 'chase'
-      ? 'Chase'
+      ? t.camChase
       : settings.cameraMode === 'close'
-      ? 'Close'
-      : 'Overhead';
+      ? t.camClose
+      : t.camOverhead;
+
+  const hazardWarnText =
+    activeBiome.surfaceType === 'lava'
+      ? t.crashLavaWarn
+      : activeBiome.surfaceType === 'acid'
+      ? t.crashAcidWarn
+      : activeBiome.surfaceType === 'ice'
+      ? t.crashIceWarn
+      : activeBiome.surfaceType === 'cyber'
+      ? t.crashCyberWarn
+      : t.crashWaterWarn;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+    <div dir="ltr" className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+      {/* Modern Slide Steering Surface (active when controlMode === 'slide' & not paused) */}
+      {settings.controlMode === 'slide' && showSpeedometer && hud.phase !== 'paused' && (
+        <SlideFlightPad
+          onMove={onJoystickMove}
+          onBoost={onBoostButton}
+          boostCharge={hud.boostCharge}
+          isBoosting={hud.isBoosting}
+          boostCooldownSec={hud.boostCooldownSec}
+          boostCooldownMaxSec={hud.boostCooldownMaxSec}
+          compact={isCompact || isMinimal}
+          showHint={settings.showControlsHint && !isMinimal && !settings.hudLocked}
+          boostLabel={t.boost}
+          onLabel={t.on}
+          waitLabel={t.wait}
+          hintLabel={t.slideHint}
+        />
+      )}
+
       {/* Top Edge */}
-      <div className="flex items-start justify-between p-4 sm:p-5">
+      <div className="relative z-20 flex items-start justify-between p-4 sm:p-5">
         {/* Top-Left Telemetry */}
         <div
           className={`${SURFACE_BG} flex items-center gap-4 rounded-2xl ${
@@ -457,7 +491,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
           <div className="flex flex-col">
             <div className="flex items-center gap-2 text-xs text-[#d8e8dd]/75">
-              <span>Lap</span>
+              <span>{t.lap}</span>
               <span className="font-racing text-sm font-semibold text-[#f4f8f3]">
                 {hud.lap}
                 <span className="text-[#d8e8dd]/45">/{hud.totalLaps}</span>
@@ -468,7 +502,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     ·
                   </span>
                   <span className="font-racing text-xs text-sky-300">
-                    Gate {hud.ringIndex}/{hud.totalRings}
+                    {t.gate} {hud.ringIndex}/{hud.totalRings}
                   </span>
                 </>
               )}
@@ -483,12 +517,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </span>
               {!isMinimal && hud.bestLapMs !== null && (
                 <span className="font-racing text-[11px] text-[#d8e8dd]/55">
-                  Best {formatTime(hud.bestLapMs)}
+                  {t.best} {formatTime(hud.bestLapMs)}
                 </span>
               )}
               {!isMinimal && (
                 <span className="flex items-center gap-1 font-racing text-[11px] font-bold text-amber-300">
                   <Coins className="h-3 w-3" />+{hud.coinsEarnedRun}
+                </span>
+              )}
+              {settings.autopilot && (
+                <span className="rounded bg-sky-400/20 px-1.5 py-px font-racing text-[10px] font-bold tracking-wider text-sky-300 border border-sky-400/35">
+                  AUTO
                 </span>
               )}
             </div>
@@ -513,7 +552,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               {settings.hudLocked ? (
                 <button
                   type="button"
-                  onClick={onToggleHudLock}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleHudLock();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.code === 'Space') e.preventDefault();
+                  }}
                   title="Unlock controls (H)"
                   aria-label="Unlock controls"
                   className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-200 transition-colors hover:bg-emerald-500/30 shrink-0 cursor-pointer"
@@ -524,7 +569,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={onCycleCamera}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onCycleCamera();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.code === 'Space') e.preventDefault();
+                    }}
                     title={`Camera: ${camLabel} (C)`}
                     aria-label={`Camera: ${camLabel}`}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[#e4f0e8]/85 transition-colors hover:bg-white/10 hover:text-white shrink-0 cursor-pointer"
@@ -533,7 +584,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={onToggleMute}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleMute();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.code === 'Space') e.preventDefault();
+                    }}
                     title={settings.soundEnabled ? 'Mute (M)' : 'Unmute (M)'}
                     aria-label={settings.soundEnabled ? 'Mute sound' : 'Unmute sound'}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[#e4f0e8]/85 transition-colors hover:bg-white/10 hover:text-white shrink-0 cursor-pointer"
@@ -546,16 +603,28 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={onOpenSettings}
-                    title="Settings"
-                    aria-label="Settings"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onOpenSettings();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.code === 'Space') e.preventDefault();
+                    }}
+                    title={t.settings}
+                    aria-label={t.settings}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[#e4f0e8]/85 transition-colors hover:bg-white/10 hover:text-white shrink-0 cursor-pointer"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={onPause}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onPause();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.code === 'Space') e.preventDefault();
+                    }}
                     title="Pause (Esc / P)"
                     aria-label="Pause"
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[#e4f0e8]/85 transition-colors hover:bg-white/10 hover:text-white shrink-0 cursor-pointer"
@@ -590,19 +659,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <div className="pointer-events-none absolute inset-x-0 top-6 flex justify-center">
             {hud.boundaryWarning ? (
               <div className="rounded-xl border border-rose-400/75 bg-[#2d0c14]/94 px-5 py-1.5 font-racing text-sm font-bold tracking-wider text-rose-100 shadow-lg">
-                Leaving airspace — turn back
+                {t.leavingAirspace}
               </div>
             ) : hud.mountainWarning ? (
               <div className="rounded-xl border border-rose-400/70 bg-[#2b0d12]/94 px-5 py-1.5 font-racing text-sm font-bold tracking-wider text-rose-200 shadow-lg">
-                {activeBiome.mountainWarning}
+                {t.crashMountainWarn}
               </div>
             ) : hud.lowAltitudeWarning ? (
               <div className="rounded-xl border border-rose-400/70 bg-[#2b0d12]/94 px-5 py-1.5 font-racing text-sm font-bold tracking-wider text-rose-200 shadow-lg">
-                {activeBiome.hazardWarning}
+                {hazardWarnText}
               </div>
             ) : hud.wrongWay ? (
               <div className="rounded-xl border border-rose-400/60 bg-[#2a0e14]/92 px-5 py-1.5 font-racing text-sm font-bold tracking-wider text-rose-200 shadow-lg">
-                Wrong way
+                {t.wrongWay}
               </div>
             ) : (
               <div
@@ -618,15 +687,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {hud.phase === 'countdown' && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-24">
           <span className="font-racing text-[96px] sm:text-[120px] font-bold leading-none text-[#fef08a] drop-shadow-[0_6px_28px_rgba(0,0,0,0.75)]">
-            {hud.countdownValue > 0 ? hud.countdownValue : 'FLY!'}
+            {hud.countdownValue > 0 ? hud.countdownValue : t.flyBanner}
           </span>
         </div>
       )}
 
       {/* Bottom Edge: Virtual Joystick (left) + Sleek Airspeed & Altitude Gauge (right) */}
-      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between p-4 sm:p-5">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-4 sm:p-5">
         <div className="flex flex-col gap-2">
-          {settings.showJoystick && showSpeedometer && (
+          {settings.controlMode === 'joystick' && showSpeedometer && (
             <VirtualJoystick
               onMove={onJoystickMove}
               onBoost={onBoostButton}
@@ -635,20 +704,23 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               boostCooldownSec={hud.boostCooldownSec}
               boostCooldownMaxSec={hud.boostCooldownMaxSec}
               compact={isCompact || isMinimal}
+              boostLabel={t.boost}
+              onLabel={t.on}
+              waitLabel={t.wait}
             />
           )}
 
-          {settings.showControlsHint && !isMinimal && !settings.hudLocked && !settings.showJoystick && (
+          {settings.showControlsHint && !isMinimal && !settings.hudLocked && settings.controlMode === 'keyboard' && (
             <div className={`hidden md:flex items-center gap-2.5 rounded-xl ${SURFACE_BG} px-3.5 py-2 text-[11px] text-[#d8e8dd]/70`}>
               <kbd className="rounded border border-white/15 bg-white/8 px-1.5 py-0.5 font-racing text-[10px] text-[#f4f8f3]">
                 WASD
               </kbd>
-              <span>Fly</span>
+              <span>{t.fly}</span>
               <span aria-hidden="true" className="text-white/20">·</span>
               <kbd className="rounded border border-white/15 bg-white/8 px-1.5 py-0.5 font-racing text-[10px] text-[#f4f8f3]">
                 Space
               </kbd>
-              <span>Boost</span>
+              <span>{t.boost}</span>
             </div>
           )}
         </div>
@@ -668,6 +740,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             lowAltitudeWarning={hud.lowAltitudeWarning}
             mountainWarning={hud.mountainWarning}
             compact={isCompact || isMinimal}
+            t={t}
           />
         )}
       </div>

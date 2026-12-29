@@ -77,56 +77,193 @@ const WORLD_BOUNDARY_RADIUS = 640;
 
 function getControlPoints(trackId: TrackId): THREE.Vector3[] {
   const s = 1.75;
-  if (trackId === 'fern_hairpins') {
-    // Huge winding dramatic fjord gorge
-    return [
-      new THREE.Vector3(0 * s, 16, -185 * s),
-      new THREE.Vector3(110 * s, 19, -180 * s),
-      new THREE.Vector3(205 * s, 26, -105 * s),
-      new THREE.Vector3(180 * s, 21, 5 * s),
-      new THREE.Vector3(85 * s, 16, 35 * s),
-      new THREE.Vector3(98 * s, 14, 125 * s),
-      new THREE.Vector3(195 * s, 24, 175 * s),
-      new THREE.Vector3(120 * s, 28, 248 * s),
-      new THREE.Vector3(-15 * s, 19, 240 * s),
-      new THREE.Vector3(-90 * s, 15, 160 * s),
-      new THREE.Vector3(-195 * s, 24, 145 * s),
-      new THREE.Vector3(-235 * s, 26, 35 * s),
-      new THREE.Vector3(-150 * s, 17, -30 * s),
-      new THREE.Vector3(-190 * s, 18, -135 * s),
-      new THREE.Vector3(-95 * s, 16, -188 * s),
-    ];
+  switch (trackId) {
+    case 'fern_hairpins':
+      return [
+        new THREE.Vector3(0 * s, 16, -185 * s),
+        new THREE.Vector3(110 * s, 19, -180 * s),
+        new THREE.Vector3(205 * s, 26, -105 * s),
+        new THREE.Vector3(180 * s, 21, 5 * s),
+        new THREE.Vector3(85 * s, 16, 35 * s),
+        new THREE.Vector3(98 * s, 14, 125 * s),
+        new THREE.Vector3(195 * s, 24, 175 * s),
+        new THREE.Vector3(120 * s, 28, 248 * s),
+        new THREE.Vector3(-15 * s, 19, 240 * s),
+        new THREE.Vector3(-90 * s, 15, 160 * s),
+        new THREE.Vector3(-195 * s, 24, 145 * s),
+        new THREE.Vector3(-235 * s, 26, 35 * s),
+        new THREE.Vector3(-150 * s, 17, -30 * s),
+        new THREE.Vector3(-190 * s, 18, -135 * s),
+        new THREE.Vector3(-95 * s, 16, -188 * s),
+      ];
+    case 'canopy_oval':
+      return [
+        new THREE.Vector3(0 * s, 15, -155 * s),
+        new THREE.Vector3(135 * s, 17, -148 * s),
+        new THREE.Vector3(220 * s, 23, -68 * s),
+        new THREE.Vector3(220 * s, 23, 68 * s),
+        new THREE.Vector3(135 * s, 17, 148 * s),
+        new THREE.Vector3(0 * s, 15, 155 * s),
+        new THREE.Vector3(-135 * s, 17, 148 * s),
+        new THREE.Vector3(-220 * s, 23, 68 * s),
+        new THREE.Vector3(-220 * s, 23, -68 * s),
+        new THREE.Vector3(-135 * s, 17, -148 * s),
+      ];
+    case 'serpent_pass':
+      return [
+        new THREE.Vector3(0 * s, 15, -195 * s),
+        new THREE.Vector3(130 * s, 22, -165 * s),
+        new THREE.Vector3(95 * s, 17, -85 * s),
+        new THREE.Vector3(215 * s, 26, -25 * s),
+        new THREE.Vector3(115 * s, 15, 55 * s),
+        new THREE.Vector3(195 * s, 24, 155 * s),
+        new THREE.Vector3(70 * s, 19, 210 * s),
+        new THREE.Vector3(-20 * s, 14, 125 * s),
+        new THREE.Vector3(-115 * s, 25, 205 * s),
+        new THREE.Vector3(-210 * s, 21, 110 * s),
+        new THREE.Vector3(-110 * s, 16, 20 * s),
+        new THREE.Vector3(-215 * s, 24, -65 * s),
+        new THREE.Vector3(-120 * s, 18, -165 * s),
+      ];
+    case 'twin_peaks':
+      return [
+        new THREE.Vector3(0 * s, 16, -205 * s),
+        new THREE.Vector3(145 * s, 26, -180 * s),
+        new THREE.Vector3(215 * s, 29, -85 * s),
+        new THREE.Vector3(82 * s, 18, -12 * s),
+        new THREE.Vector3(82 * s, 18, 12 * s),
+        new THREE.Vector3(215 * s, 28, 92 * s),
+        new THREE.Vector3(140 * s, 24, 188 * s),
+        new THREE.Vector3(0 * s, 16, 210 * s),
+        new THREE.Vector3(-140 * s, 24, 188 * s),
+        new THREE.Vector3(-215 * s, 28, 92 * s),
+        new THREE.Vector3(-82 * s, 18, 12 * s),
+        new THREE.Vector3(-82 * s, 18, -12 * s),
+        new THREE.Vector3(-215 * s, 29, -85 * s),
+        new THREE.Vector3(-145 * s, 26, -180 * s),
+      ];
+    case 'sky_spiral':
+      return [
+        new THREE.Vector3(0 * s, 15, -185 * s),
+        new THREE.Vector3(140 * s, 18, -172 * s),
+        new THREE.Vector3(225 * s, 23, -80 * s),
+        new THREE.Vector3(220 * s, 28, 55 * s),
+        new THREE.Vector3(135 * s, 32, 165 * s),
+        new THREE.Vector3(0 * s, 34, 205 * s),
+        new THREE.Vector3(-140 * s, 31, 165 * s),
+        new THREE.Vector3(-200 * s, 26, 48 * s),
+        new THREE.Vector3(-155 * s, 22, -62 * s),
+        new THREE.Vector3(-75 * s, 18, -108 * s),
+        new THREE.Vector3(-92 * s, 16, -182 * s),
+      ];
+    case 'titan_ring':
+      return [
+        new THREE.Vector3(0 * s, 17, -218 * s),
+        new THREE.Vector3(118 * s, 19, -204 * s),
+        new THREE.Vector3(204 * s, 22, -118 * s),
+        new THREE.Vector3(226 * s, 24, 0 * s),
+        new THREE.Vector3(204 * s, 22, 118 * s),
+        new THREE.Vector3(118 * s, 19, 204 * s),
+        new THREE.Vector3(0 * s, 17, 218 * s),
+        new THREE.Vector3(-118 * s, 19, 204 * s),
+        new THREE.Vector3(-204 * s, 22, 118 * s),
+        new THREE.Vector3(-226 * s, 24, 0 * s),
+        new THREE.Vector3(-204 * s, 22, -118 * s),
+        new THREE.Vector3(-118 * s, 19, -204 * s),
+      ];
+    case 'apex_chicane':
+      return [
+        new THREE.Vector3(-85 * s, 15, -182 * s),
+        new THREE.Vector3(95 * s, 16, -182 * s),
+        new THREE.Vector3(212 * s, 21, -135 * s),
+        new THREE.Vector3(135 * s, 26, -55 * s),
+        new THREE.Vector3(218 * s, 23, 25 * s),
+        new THREE.Vector3(122 * s, 18, 108 * s),
+        new THREE.Vector3(175 * s, 24, 190 * s),
+        new THREE.Vector3(25 * s, 17, 202 * s),
+        new THREE.Vector3(-148 * s, 20, 172 * s),
+        new THREE.Vector3(-208 * s, 25, 58 * s),
+        new THREE.Vector3(-175 * s, 19, -88 * s),
+      ];
+    case 'horizon_trident':
+      return [
+        new THREE.Vector3(0 * s, 16, -225 * s),
+        new THREE.Vector3(96 * s, 22, -142 * s),
+        new THREE.Vector3(82 * s, 18, -58 * s),
+        new THREE.Vector3(210 * s, 27, 45 * s),
+        new THREE.Vector3(195 * s, 22, 155 * s),
+        new THREE.Vector3(78 * s, 17, 130 * s),
+        new THREE.Vector3(0 * s, 16, 212 * s),
+        new THREE.Vector3(-78 * s, 17, 130 * s),
+        new THREE.Vector3(-195 * s, 22, 155 * s),
+        new THREE.Vector3(-210 * s, 27, 45 * s),
+        new THREE.Vector3(-82 * s, 18, -58 * s),
+        new THREE.Vector3(-96 * s, 22, -142 * s),
+      ];
+    case 'valkyrie_ridge':
+      return [
+        new THREE.Vector3(0 * s, 21, -198 * s),
+        new THREE.Vector3(128 * s, 28, -172 * s),
+        new THREE.Vector3(205 * s, 32, -75 * s),
+        new THREE.Vector3(165 * s, 24, 38 * s),
+        new THREE.Vector3(212 * s, 30, 145 * s),
+        new THREE.Vector3(95 * s, 26, 218 * s),
+        new THREE.Vector3(-40 * s, 19, 198 * s),
+        new THREE.Vector3(-165 * s, 30, 182 * s),
+        new THREE.Vector3(-218 * s, 33, 52 * s),
+        new THREE.Vector3(-152 * s, 23, -45 * s),
+        new THREE.Vector3(-188 * s, 28, -148 * s),
+        new THREE.Vector3(-90 * s, 22, -192 * s),
+      ];
+    case 'nebula_slalom':
+      return [
+        new THREE.Vector3(0 * s, 16, -210 * s),
+        new THREE.Vector3(115 * s, 23, -155 * s),
+        new THREE.Vector3(82 * s, 18, -65 * s),
+        new THREE.Vector3(210 * s, 25, 0 * s),
+        new THREE.Vector3(82 * s, 18, 65 * s),
+        new THREE.Vector3(115 * s, 23, 155 * s),
+        new THREE.Vector3(0 * s, 16, 210 * s),
+        new THREE.Vector3(-115 * s, 23, 155 * s),
+        new THREE.Vector3(-82 * s, 18, 65 * s),
+        new THREE.Vector3(-210 * s, 25, 0 * s),
+        new THREE.Vector3(-82 * s, 18, -65 * s),
+        new THREE.Vector3(-115 * s, 23, -155 * s),
+      ];
+    case 'grand_circuit':
+      return [
+        new THREE.Vector3(-35 * s, 16, -212 * s),
+        new THREE.Vector3(95 * s, 17, -212 * s),
+        new THREE.Vector3(208 * s, 23, -155 * s),
+        new THREE.Vector3(228 * s, 27, -38 * s),
+        new THREE.Vector3(145 * s, 20, 42 * s),
+        new THREE.Vector3(215 * s, 25, 132 * s),
+        new THREE.Vector3(135 * s, 28, 215 * s),
+        new THREE.Vector3(10 * s, 20, 178 * s),
+        new THREE.Vector3(-92 * s, 16, 222 * s),
+        new THREE.Vector3(-198 * s, 24, 172 * s),
+        new THREE.Vector3(-226 * s, 26, 52 * s),
+        new THREE.Vector3(-142 * s, 18, -22 * s),
+        new THREE.Vector3(-214 * s, 22, -112 * s),
+        new THREE.Vector3(-155 * s, 18, -198 * s),
+      ];
+    case 'garden_loop':
+    default:
+      return [
+        new THREE.Vector3(0 * s, 16, -172 * s),
+        new THREE.Vector3(125 * s, 18, -162 * s),
+        new THREE.Vector3(208 * s, 25, -78 * s),
+        new THREE.Vector3(188 * s, 22, 45 * s),
+        new THREE.Vector3(96 * s, 16, 88 * s),
+        new THREE.Vector3(64 * s, 14, 178 * s),
+        new THREE.Vector3(-42 * s, 18, 216 * s),
+        new THREE.Vector3(-155 * s, 24, 162 * s),
+        new THREE.Vector3(-208 * s, 21, 42 * s),
+        new THREE.Vector3(-148 * s, 15, -55 * s),
+        new THREE.Vector3(-178 * s, 18, -148 * s),
+        new THREE.Vector3(-92 * s, 16, -176 * s),
+      ];
   }
-  if (trackId === 'canopy_oval') {
-    // Wide Mirror Sound sunlit ocean basin
-    return [
-      new THREE.Vector3(0 * s, 15, -155 * s),
-      new THREE.Vector3(135 * s, 17, -148 * s),
-      new THREE.Vector3(220 * s, 23, -68 * s),
-      new THREE.Vector3(220 * s, 23, 68 * s),
-      new THREE.Vector3(135 * s, 17, 148 * s),
-      new THREE.Vector3(0 * s, 15, 155 * s),
-      new THREE.Vector3(-135 * s, 17, 148 * s),
-      new THREE.Vector3(-220 * s, 23, 68 * s),
-      new THREE.Vector3(-220 * s, 23, -68 * s),
-      new THREE.Vector3(-135 * s, 17, -148 * s),
-    ];
-  }
-  // Emerald Fjord (default expansive alpine loop)
-  return [
-    new THREE.Vector3(0 * s, 16, -172 * s),
-    new THREE.Vector3(125 * s, 18, -162 * s),
-    new THREE.Vector3(208 * s, 25, -78 * s),
-    new THREE.Vector3(188 * s, 22, 45 * s),
-    new THREE.Vector3(96 * s, 16, 88 * s),
-    new THREE.Vector3(64 * s, 14, 178 * s),
-    new THREE.Vector3(-42 * s, 18, 216 * s),
-    new THREE.Vector3(-155 * s, 24, 162 * s),
-    new THREE.Vector3(-208 * s, 21, 42 * s),
-    new THREE.Vector3(-148 * s, 15, -55 * s),
-    new THREE.Vector3(-178 * s, 18, -148 * s),
-    new THREE.Vector3(-92 * s, 16, -176 * s),
-  ];
 }
 
 export function buildTrack(trackId: TrackId, biome: BiomeSpec): BuiltTrack {

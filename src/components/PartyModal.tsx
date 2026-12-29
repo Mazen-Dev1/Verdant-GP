@@ -11,10 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { BIOME_SPECS, BiomeId, GameSettings, TRACK_SPECS, TrackId } from '../game/types';
+import { LanguageId, getTranslations } from '../game/i18n';
 import { getJetSpec } from '../game/progression';
 import { PartyRoomState } from '../game/multiplayerClient';
 
 interface PartyModalProps {
+  language: LanguageId;
   playerName: string;
   selectedJetId: string;
   settings: GameSettings;
@@ -31,6 +33,7 @@ interface PartyModalProps {
 }
 
 export const PartyModal: React.FC<PartyModalProps> = ({
+  language,
   playerName,
   selectedJetId,
   settings,
@@ -45,6 +48,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
   onUpdateRoomSettings,
   onStartPartyRace,
 }) => {
+  const t = getTranslations(language);
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -65,23 +69,23 @@ export const PartyModal: React.FC<PartyModalProps> = ({
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/68 p-3 sm:p-6">
       <div
-        className="flex max-h-[820px] w-full max-w-[640px] flex-col overflow-hidden rounded-3xl border border-white/14 bg-[#070d11]/98 shadow-2xl shadow-black/80"
+        className="flex max-h-full sm:max-h-[min(820px,100%)] w-full max-w-[640px] flex-col overflow-hidden rounded-3xl border border-white/14 bg-[#070d11]/98 shadow-2xl shadow-black/80"
         role="dialog"
         aria-modal="true"
-        aria-label="Multiplayer Party"
+        aria-label={t.partyTitle}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/18 text-sky-300">
               <Users className="h-5 w-5" />
             </div>
             <div>
               <h2 className="font-display text-xl font-bold tracking-tight text-[#f6faf7]">
-                Multiplayer Party
+                {t.partyTitle}
               </h2>
               <p className="text-xs text-[#cfe2d5]/65">
-                Create a party code or enter a friend&apos;s code to fly together
+                {t.partySubtitle}
               </p>
             </div>
           </div>
@@ -89,14 +93,14 @@ export const PartyModal: React.FC<PartyModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close multiplayer"
+            aria-label={t.close}
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 text-[#dcece2]/80 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <X className="h-4.5 w-4.5" />
           </button>
         </div>
 
-        <div className="verdant-scroll flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+        <div className="verdant-scroll min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
           {/* Your Name Tag Card */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
             <label
@@ -104,7 +108,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300"
             >
               <Tag className="h-3.5 w-3.5" />
-              <span>Your Name Tag</span>
+              <span>{t.yourNameTag}</span>
             </label>
             <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
@@ -113,7 +117,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 maxLength={14}
                 value={playerName}
                 onChange={(e) => onChangeName(e.target.value)}
-                placeholder="Enter your name..."
+                placeholder={t.nameTagPlaceholder}
                 className="h-11 flex-1 rounded-xl border border-white/15 bg-black/45 px-3.5 font-racing text-sm font-bold text-[#f6faf7] placeholder:text-[#cfe2d5]/40 focus:border-emerald-400/65 focus:outline-none"
               />
               <div className="flex h-11 items-center gap-2 rounded-xl border border-white/10 bg-black/35 px-3.5 text-xs text-[#cfe2d5]/80 shrink-0">
@@ -122,7 +126,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   style={{ backgroundColor: myJet.accentHex }}
                 />
                 <span className="font-racing font-bold text-white">{myJet.code}</span>
-                <span className="text-[#cfe2d5]/55">Equipped</span>
+                <span className="text-[#cfe2d5]/55">{t.equipped}</span>
               </div>
             </div>
           </div>
@@ -140,10 +144,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2 text-base font-bold text-[#f6faf7]">
                     <Crown className="h-4.5 w-4.5 text-emerald-300" />
-                    <span>Create Party</span>
+                    <span>{t.createParty}</span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#cfe2d5]/75">
-                    Start a private flight room and share the 6-character code with friends.
+                    {t.createPartyDesc}
                   </p>
                 </div>
                 <button
@@ -152,7 +156,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-xs font-bold text-[#05140d] transition-colors hover:bg-emerald-300 cursor-pointer"
                 >
                   <Users className="h-4 w-4" />
-                  <span>Create Party</span>
+                  <span>{t.createParty}</span>
                 </button>
               </div>
 
@@ -168,17 +172,17 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2 text-base font-bold text-[#f6faf7]">
                     <UserPlus className="h-4.5 w-4.5 text-sky-300" />
-                    <span>Join Party</span>
+                    <span>{t.joinParty}</span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#cfe2d5]/75">
-                    Enter your friend&apos;s party code to join their lobby and race together.
+                    {t.joinPartyDesc}
                   </p>
                   <input
                     type="text"
                     maxLength={8}
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="ENTER CODE"
+                    placeholder={t.enterCodePlaceholder}
                     className="mt-3 h-11 w-full rounded-xl border border-white/15 bg-black/50 px-3 text-center font-racing text-base font-bold tracking-[0.22em] uppercase text-sky-200 placeholder:tracking-normal placeholder:text-[#cfe2d5]/35 focus:border-sky-400/65 focus:outline-none"
                   />
                 </div>
@@ -188,7 +192,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-400 text-xs font-bold text-[#04141f] transition-colors hover:bg-sky-300 disabled:opacity-45 cursor-pointer"
                 >
                   <UserPlus className="h-4 w-4" />
-                  <span>Join Room</span>
+                  <span>{t.joinRoom}</span>
                 </button>
               </form>
             </div>
@@ -199,7 +203,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/12 p-4">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-200/80">
-                    Share Party Code
+                    {t.sharePartyCode}
                   </div>
                   <div className="mt-0.5 font-racing text-3xl font-bold tracking-[0.2em] text-white">
                     {room.code}
@@ -211,7 +215,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   className="flex h-10 items-center gap-2 rounded-xl border border-emerald-300/40 bg-black/40 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:bg-black/60 cursor-pointer"
                 >
                   {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  <span>{copied ? 'Copied' : 'Copy Code'}</span>
+                  <span>{copied ? t.copied : t.copyCode}</span>
                 </button>
               </div>
 
@@ -219,10 +223,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#cfe2d5]/65">
-                    Flight Route & Conditions
+                    {t.routeAndConditions}
                   </span>
                   <span className="font-racing text-xs text-sky-300">
-                    {room.settings.laps} {room.settings.laps === 1 ? 'Lap' : 'Laps'}
+                    {room.settings.laps} {t.lap}
                   </span>
                 </div>
 
@@ -278,7 +282,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                     >
                       {[1, 2, 3, 4, 5].map((n) => (
                         <option key={n} value={n}>
-                          {n} {n === 1 ? 'Lap' : 'Laps'}
+                          {n} {t.lap}
                         </option>
                       ))}
                     </select>
@@ -301,7 +305,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               {/* Connected Pilots Roster */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#cfe2d5]/65">
-                  <span>Connected Pilots ({room.members.length}/8)</span>
+                  <span>{t.connectedPilots} ({room.members.length}/8)</span>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {room.members.map((m) => {
@@ -334,8 +338,8 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                           </div>
                         </div>
                         {isSelf && (
-                          <span className="font-racing text-[10px] font-bold uppercase text-emerald-300 shrink-0 ml-2">
-                            You
+                          <span className="font-racing text-[10px] font-bold uppercase text-emerald-300 shrink-0 ms-2">
+                            {t.youWord}
                           </span>
                         )}
                       </div>
@@ -352,7 +356,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   className="flex h-11 items-center justify-center gap-2 rounded-xl border border-rose-400/35 bg-rose-500/10 px-4 text-xs font-semibold text-rose-200 transition-colors hover:bg-rose-500/20 cursor-pointer"
                 >
                   <LogOut className="h-4 w-4" />
-                  <span>Leave Party</span>
+                  <span>{t.leaveParty}</span>
                 </button>
 
                 {isHost ? (
@@ -362,11 +366,11 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                     className="flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-6 text-xs font-bold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    <span>Launch Party Race</span>
+                    <span>{t.launchPartyRace}</span>
                   </button>
                 ) : (
                   <div className="flex h-11 items-center justify-center rounded-xl border border-white/12 bg-black/40 px-5 text-xs font-medium text-[#cfe2d5]/75">
-                    Waiting for host to launch race...
+                    {t.waitingForHost}
                   </div>
                 )}
               </div>

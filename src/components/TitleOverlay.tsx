@@ -1,5 +1,5 @@
 import React from 'react';
-import { Coins, Play, ShoppingBag, SlidersHorizontal, Tag, Users } from 'lucide-react';
+import { Coins, Globe, Play, ShoppingBag, SlidersHorizontal, Tag, Users } from 'lucide-react';
 import {
   BIOME_SPECS,
   GameSettings,
@@ -8,6 +8,7 @@ import {
   getTrackSpec,
   loadBestTimes,
 } from '../game/types';
+import { LANGUAGE_OPTIONS, LanguageId, getTranslations } from '../game/i18n';
 import {
   JET_CATALOG,
   PlayerProgress,
@@ -27,6 +28,7 @@ interface TitleOverlayProps {
   onOpenShop: () => void;
   onOpenParty: () => void;
   onChangePlayerName: (name: string) => void;
+  onChangeLanguage: (lang: LanguageId) => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -39,7 +41,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onOpenShop,
   onOpenParty,
   onChangePlayerName,
+  onChangeLanguage,
 }) => {
+  const t = getTranslations(settings.language);
   const track = getTrackSpec(settings.track);
   const biome = BIOME_SPECS[settings.biome];
   const bestTimes = loadBestTimes();
@@ -48,7 +52,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const hasReward = canClaimDailyToday(progress) || hasClaimableMission(progress);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-5 sm:p-9">
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between gap-4 overflow-y-auto verdant-scroll p-5 sm:p-9">
       {/* Top Row: Floating Wordmark + Compact Main Menu Stats HUD */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -84,22 +88,22 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
           <div className="flex h-11 items-center gap-3.5 rounded-2xl border border-white/12 bg-[#070d11]/84 px-4 shadow-2xl shadow-black/50 font-racing text-xs">
             <div className="flex flex-col items-center leading-tight">
-              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">Wins</span>
+              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">{t.wins}</span>
               <span className="text-sm font-bold text-emerald-300">{progress.stats.wins}</span>
             </div>
             <div className="h-6 w-px bg-white/10" aria-hidden="true" />
             <div className="flex flex-col items-center leading-tight">
-              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">Finishes</span>
+              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">{t.finishes}</span>
               <span className="text-sm font-bold text-[#f4f8f3]">{progress.stats.finishes}</span>
             </div>
             <div className="h-6 w-px bg-white/10" aria-hidden="true" />
             <div className="flex flex-col items-center leading-tight">
-              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">Deaths</span>
+              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">{t.deaths}</span>
               <span className="text-sm font-bold text-rose-300">{progress.stats.deaths}</span>
             </div>
             <div className="h-6 w-px bg-white/10" aria-hidden="true" />
             <div className="flex flex-col items-center leading-tight">
-              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">Today</span>
+              <span className="text-[10px] uppercase tracking-wider text-[#cfe2d5]/55">{t.today}</span>
               <span className="text-sm font-bold text-sky-300">{progress.stats.racesPlayedToday}</span>
             </div>
           </div>
@@ -113,7 +117,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <button
             type="button"
             onClick={onOpenShop}
-            className="flex h-12 items-center gap-3 rounded-2xl border border-white/14 bg-[#060b0e]/84 px-4 text-left shadow-2xl shadow-black/50 transition-colors hover:border-emerald-400/45 hover:bg-[#0d171c] cursor-pointer"
+            className="flex h-12 items-center gap-3 rounded-2xl border border-white/14 bg-[#060b0e]/84 px-4 text-start shadow-2xl shadow-black/50 transition-colors hover:border-emerald-400/45 hover:bg-[#0d171c] cursor-pointer"
           >
             <span
               className="h-7 w-1.5 rounded-full shrink-0"
@@ -133,7 +137,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <button
             type="button"
             onClick={onOpenWorldModes}
-            className="flex h-12 items-center gap-2.5 rounded-2xl border border-white/14 bg-[#060b0e]/84 px-3.5 text-left shadow-2xl shadow-black/50 transition-colors hover:border-emerald-400/45 hover:bg-[#0d171c] cursor-pointer"
+            className="flex h-12 items-center gap-2.5 rounded-2xl border border-white/14 bg-[#060b0e]/84 px-3.5 text-start shadow-2xl shadow-black/50 transition-colors hover:border-emerald-400/45 hover:bg-[#0d171c] cursor-pointer"
           >
             <span
               className="h-7 w-1.5 rounded-full shrink-0"
@@ -141,7 +145,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             />
             <div>
               <div className="text-[10px] font-racing uppercase tracking-wider text-[#cfe2d5]/60">
-                World Mod
+                {t.worldMod}
               </div>
               <div className="text-xs font-bold text-[#f6faf7] whitespace-nowrap">
                 {biome.name}
@@ -157,14 +161,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               maxLength={14}
               value={settings.playerName}
               onChange={(e) => onChangePlayerName(e.target.value)}
-              aria-label="Your Name Tag"
-              placeholder="Name Tag"
+              aria-label={t.nameTagPlaceholder}
+              placeholder={t.nameTagPlaceholder}
               className="w-24 sm:w-28 bg-transparent font-racing text-xs font-bold text-[#f6faf7] placeholder:text-[#cfe2d5]/40 focus:outline-none"
             />
           </div>
         </div>
 
-        {/* Primary Action Cluster: Multiplayer + Shop + Settings + Fly */}
+        {/* Primary Action Cluster: Multiplayer + Shop + Language + Settings + Fly */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -177,7 +181,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           >
             <Users className="h-4 w-4 text-sky-300" />
             <span>
-              {partyRoom ? `Party · ${partyRoom.code} (${partyRoom.members.length})` : 'Multiplayer'}
+              {partyRoom ? `${t.party} · ${partyRoom.code} (${partyRoom.members.length})` : t.multiplayer}
             </span>
           </button>
 
@@ -187,7 +191,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="relative flex h-12 items-center gap-2 rounded-2xl border border-amber-400/35 bg-[#060b0e]/86 px-4 text-sm font-semibold text-amber-200 transition-colors hover:bg-[#141c21] cursor-pointer whitespace-nowrap shrink-0 shadow-2xl shadow-black/45"
           >
             <ShoppingBag className="h-4 w-4 text-amber-300" />
-            <span>Shop</span>
+            <span>{t.shop}</span>
             {hasReward && (
               <span className="rounded-md bg-amber-400 px-1.5 py-px font-racing text-[10px] font-bold text-[#140e02]">
                 !
@@ -195,11 +199,28 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             )}
           </button>
 
+          {/* Compact Quick Language Switcher */}
+          <div className="flex h-12 items-center gap-1.5 rounded-2xl border border-white/14 bg-[#060b0e]/82 px-3 text-[#eef6f1]/90 shadow-2xl shadow-black/45 transition-colors hover:bg-[#101c22]">
+            <Globe className="h-4 w-4 text-emerald-300 shrink-0" />
+            <select
+              aria-label={t.languageLabel}
+              value={settings.language}
+              onChange={(e) => onChangeLanguage(e.target.value as LanguageId)}
+              className="bg-transparent text-xs font-semibold text-[#eef6f1] focus:outline-none cursor-pointer"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#081216] text-white">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             type="button"
             onClick={onOpenSettings}
-            aria-label="Settings"
-            title="Settings"
+            aria-label={t.settings}
+            title={t.settings}
             className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/14 bg-[#060b0e]/82 text-[#eef6f1]/90 transition-colors hover:bg-[#101c22] hover:text-white cursor-pointer shrink-0 shadow-2xl shadow-black/45"
           >
             <SlidersHorizontal className="h-4.5 w-4.5" />
@@ -211,7 +232,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="flex h-12 items-center gap-2.5 rounded-2xl bg-emerald-400 px-8 text-sm font-bold tracking-wide text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer whitespace-nowrap shrink-0 shadow-2xl shadow-emerald-950/60"
           >
             <Play className="h-4 w-4 fill-current" />
-            <span>{partyRoom ? 'Lobby' : 'Fly'}</span>
+            <span>{partyRoom ? t.lobby : t.fly}</span>
           </button>
         </div>
       </div>

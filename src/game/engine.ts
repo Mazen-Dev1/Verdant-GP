@@ -160,6 +160,8 @@ export class VerdantGameEngine {
   private touchBoost = false;
   private joyX = 0; // -1..1 (left/right)
   private joyY = 0; // -1..1 (up/down: +1 up = climb)
+  private camGlideX = 0;
+  private camGlideY = 0;
 
   private sound = new SoundEngine();
   private onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -179,6 +181,7 @@ export class VerdantGameEngine {
   private keyDownHandler: (e: KeyboardEvent) => void;
   private keyUpHandler: (e: KeyboardEvent) => void;
   private blurHandler: () => void;
+  private visibilityChangeHandler: () => void;
   private contextLostHandler: (e: Event) => void;
   private contextRestoredHandler: () => void;
 
@@ -252,9 +255,21 @@ export class VerdantGameEngine {
     this.keyDownHandler = (e) => this.handleKey(e, true);
     this.keyUpHandler = (e) => this.handleKey(e, false);
     this.blurHandler = () => this.resetInputs();
+    this.visibilityChangeHandler = () => {
+      if (document.hidden) {
+        this.resetInputs();
+        this.sound.updateEngine(0, false, false);
+        if (this.phase === 'racing' || this.phase === 'countdown') {
+          this.pause();
+        }
+      } else {
+        this.lastFrameTime = performance.now();
+      }
+    };
     window.addEventListener('keydown', this.keyDownHandler);
     window.addEventListener('keyup', this.keyUpHandler);
     window.addEventListener('blur', this.blurHandler);
+    document.addEventListener('visibilitychange', this.visibilityChangeHandler);
 
     this.contextLostHandler = (e) => e.preventDefault();
     this.contextRestoredHandler = () => this.rebuildWorld(true);
@@ -358,9 +373,30 @@ export class VerdantGameEngine {
       prev.aiCount !== next.aiCount;
 
     if (worldChanged) {
+      if (this.phase === 'crashed') {
+        this.phase = 'title';
+        this.crashReason = null;
+        this.crashShake = 0;
+        this.dangerPulse = 0;
+        this.lowAltitudeWarning = false;
+        this.mountainWarning = false;
+        this.boundaryWarning = false;
+        this.boundaryReturnTimer = 0;
+      }
       this.rebuildWorld(this.phase === 'title' || this.phase === 'finished');
     } else if (racersChanged) {
+      if (this.phase === 'crashed') {
+        this.phase = 'title';
+        this.crashReason = null;
+        this.crashShake = 0;
+        this.dangerPulse = 0;
+        this.lowAltitudeWarning = false;
+        this.mountainWarning = false;
+        this.boundaryWarning = false;
+        this.boundaryReturnTimer = 0;
+      }
       this.spawnPlanes();
+      if (this.phase === 'title') this.snapCameraToPlayer();
     }
     this.emitHud();
   }
@@ -378,10 +414,32 @@ export class VerdantGameEngine {
   }
 
   private clearPlanes(): void {
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
     for (const p of this.planes) {
       this.scene.remove(p.rig.root);
       this.scene.remove(p.rig.contactShadow);
       this.scene.remove(p.rig.nameTag);
+
+      // Dispose per-jet geometries and materials without touching shared jetSkinMaps or shadowTex
+      p.rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+            disposedGeos.add(obj.geometry);
+            obj.geometry.dispose();
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (mat && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        }
+      });
+
+      p.rig.propBlur.geometry.dispose();
+      (p.rig.propBlur.material as THREE.Material).dispose();
       p.rig.contactShadow.geometry.dispose();
       (p.rig.contactShadow.material as THREE.Material).dispose();
       const tagMat = p.rig.nameTag.material as THREE.SpriteMaterial;
@@ -653,6 +711,8 @@ export class VerdantGameEngine {
   public startRace(): void {
     this.sound.unlock();
     this.resetInputs();
+    this.camGlideX = 0;
+    this.camGlideY = 0;
     this.crashReason = null;
     this.crashShake = 0;
     this.dangerPulse = 0;
@@ -680,16 +740,19 @@ export class VerdantGameEngine {
     if (!this.track || this.planes.length === 0) return;
     this.sound.unlock();
     this.resetInputs();
+    this.camGlideX = 0;
+    this.camGlideY = 0;
     const player = this.planes[0];
     const prevRingIdx = (player.nextRingIndex - 1 + this.track.rings.length) % this.track.rings.length;
     const safeRing = this.track.rings[prevRingIdx];
     const groundAtRing = this.track.sampleMountainHeightAt(safeRing.position.x, safeRing.position.z);
     player.x = safeRing.position.x;
-    player.y = Math.max(14.5, safeRing.position.y + 2.0, groundAtRing + 12.0);
+    player.y = Math.max(15.0, safeRing.position.y + 2.0, groundAtRing + 13.0);
     player.z = safeRing.position.z;
     player.heading = Math.atan2(-safeRing.tangent.x, -safeRing.tangent.z);
     player.pitch = 0;
     player.bank = 0;
+    player.wrongWay = false;
     player.speed = player.jetSpec.physics.cruiseSpeed * 0.85;
     player.boostTimer = 0;
     player.rig.root.visible = true;
@@ -735,6 +798,8 @@ export class VerdantGameEngine {
 
   public returnToTitle(): void {
     this.phase = 'title';
+    this.camGlideX = 0;
+    this.camGlideY = 0;
     this.crashReason = null;
     this.crashShake = 0;
     this.dangerPulse = 0;
@@ -746,6 +811,7 @@ export class VerdantGameEngine {
     this.sound.updateEngine(0, false, false);
     this.eventBanner = null;
     this.spawnPlanes();
+    this.snapCameraToPlayer();
     this.emitHud();
   }
 
@@ -869,7 +935,7 @@ export class VerdantGameEngine {
     let speedMult = 1.0;
 
     if (p.isPlayer && this.phase === 'racing' && !p.finished) {
-      // Blend keyboard + virtual joystick seamlessly with smooth, forgiving response
+      // Blend keyboard + virtual joystick / slide drag seamlessly with smooth response
       const sens = this.settings.joystickSensitivity || 1.0;
       const keyX = (this.inputs.left ? 1 : 0) - (this.inputs.right ? 1 : 0);
       const keyY = (this.inputs.up ? 1 : 0) - (this.inputs.down ? 1 : 0);
@@ -881,9 +947,35 @@ export class VerdantGameEngine {
       wantBoost = this.inputs.boost || this.touchBoost;
       if (this.inputs.brake) speedMult = 0.72;
 
-      // Gentle Auto-Assist softly guides toward the next ring ONLY when hands-free
-      if (this.settings.autoAssist && ring) {
-        const joyMag = Math.hypot(this.joyX, this.joyY);
+      const joyMag = Math.hypot(this.joyX, this.joyY);
+      const hasManualInput =
+        Math.abs(keyX) > 0.05 ||
+        Math.abs(keyY) > 0.05 ||
+        joyMag > 0.05;
+
+      // Full Autopilot (السواق الآلي): when hands-free, pilots along the course rings to finish
+      // while still keeping manual override & real mountain/liquid crash physics intact.
+      if (this.settings.autopilot && ring && !hasManualInput) {
+        const dx = ring.position.x - p.x;
+        const dz = ring.position.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        const targetHeading = Math.atan2(-dx, -dz);
+        let diff = targetHeading - p.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+
+        steerX = THREE.MathUtils.clamp(diff * 2.15, -1, 1);
+
+        const fwdX = -Math.sin(p.heading);
+        const fwdZ = -Math.cos(p.heading);
+        const aheadWave = this.sampleWaveHeight(p.x + fwdX * 26, p.z + fwdZ * 26, this.simTime);
+        const aheadGround1 = this.track.sampleMountainHeightAt(p.x + fwdX * 22, p.z + fwdZ * 22);
+        const aheadGround2 = this.track.sampleMountainHeightAt(p.x + fwdX * 46, p.z + fwdZ * 46);
+        const safeFloor = Math.max(aheadWave + 7.2, aheadGround1 + 9.5, aheadGround2 + 9.5);
+        const targetAlt = dist > 38 ? Math.max(ring.position.y, safeFloor) : Math.max(ring.position.y, aheadWave + 5.8, aheadGround1 + 6.5);
+        pitchCmd = THREE.MathUtils.clamp((targetAlt - p.y) * 0.14, -0.78, 0.85);
+      } else if (this.settings.autoAssist && ring) {
+        // Gentle Easy Assist softly nudges toward the next ring when hands-free near the course
         const manualSteer = Math.abs(steerX) > 0.06 || joyMag > 0.06;
         const manualPitch = Math.abs(pitchCmd) > 0.06 || Math.abs(this.joyY) > 0.06;
 
@@ -895,7 +987,6 @@ export class VerdantGameEngine {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
 
-        // Never fight active steering or free-flight detours away from the course
         const assistWeight = manualSteer || Math.abs(diff) > 1.35 || dist > 260 ? 0.0 : 0.32;
         steerX = THREE.MathUtils.clamp(steerX + THREE.MathUtils.clamp(diff * 1.35, -1, 1) * assistWeight, -1, 1);
 
@@ -1226,7 +1317,7 @@ export class VerdantGameEngine {
 
   private handlePlayerFinished(): void {
     const player = this.planes[0];
-    if (!player || !player.finishTimeMs) return;
+    if (!player || player.finishTimeMs === null) return;
 
     const rankings = this.getRankedPlanes();
     const playerRank = rankings.findIndex((r) => r.isPlayer) + 1;
@@ -1490,9 +1581,25 @@ export class VerdantGameEngine {
       targetFov += speedRatio * 9 + (player.boostTimer > 0 ? 8 : 0);
     }
 
-    const targetX = player.x - fx * backDist;
-    const targetZ = player.z - fz * backDist;
-    const targetY = this.clampCameraY(targetX, player.y + camHeight, targetZ);
+    const isSlide = this.settings.controlMode === 'slide';
+    const targetGlideX = isSlide ? this.joyX * 1.15 : -player.bank * 0.35;
+    const targetGlideY = isSlide
+      ? (this.settings.invertPitch ? -this.joyY : this.joyY) * 1.1
+      : Math.sin(player.pitch) * 0.35;
+    this.camGlideX = THREE.MathUtils.damp(this.camGlideX, targetGlideX, 9.5, dt);
+    this.camGlideY = THREE.MathUtils.damp(this.camGlideY, targetGlideY, 9.5, dt);
+
+    const rightX = Math.cos(player.heading);
+    const rightZ = -Math.sin(player.heading);
+    const camPanOffset = this.camGlideX * (isSlide ? 4.4 : 1.5);
+
+    const targetX = player.x - fx * backDist - rightX * camPanOffset * 0.55;
+    const targetZ = player.z - fz * backDist - rightZ * camPanOffset * 0.55;
+    const targetY = this.clampCameraY(
+      targetX,
+      player.y + camHeight - this.camGlideY * (isSlide ? 1.8 : 0.6),
+      targetZ
+    );
     _camTargetPos.set(targetX, targetY, targetZ);
     const lambda = this.settings.cameraMode === 'overhead' ? 5.5 : 8.5;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camTargetPos.x, lambda, dt);
@@ -1503,7 +1610,11 @@ export class VerdantGameEngine {
     );
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camTargetPos.z, lambda, dt);
 
-    _camLookAt.set(player.x + fx * lookAhead, player.y + 0.6 + Math.sin(player.pitch) * 10, player.z + fz * lookAhead);
+    _camLookAt.set(
+      player.x + fx * lookAhead + rightX * (this.camGlideX * (isSlide ? 6.2 : 1.8)),
+      player.y + 0.6 + Math.sin(player.pitch) * 10 + this.camGlideY * (isSlide ? 4.2 : 1.0),
+      player.z + fz * lookAhead + rightZ * (this.camGlideX * (isSlide ? 6.2 : 1.8))
+    );
     this.camera.lookAt(_camLookAt);
 
     if (this.settings.cameraMode !== 'overhead') {
@@ -1727,6 +1838,7 @@ export class VerdantGameEngine {
     window.removeEventListener('keydown', this.keyDownHandler);
     window.removeEventListener('keyup', this.keyUpHandler);
     window.removeEventListener('blur', this.blurHandler);
+    document.removeEventListener('visibilitychange', this.visibilityChangeHandler);
     this.gfx.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.gfx.renderer.domElement.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
     this.clearWorld();

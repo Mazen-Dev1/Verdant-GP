@@ -206,7 +206,7 @@ function buildRigInternal(
   root.add(bodyGroup);
   const nameTag = createNameTagSprite(tagLabel, accentHex, isPlayer);
 
-  // Authentic low-glare matte/satin tactical aerospace paint (or ultra-light flat Low Poly)
+  // Next-gen aerospace satin-metallic clearcoat paint (or ultra-light flat Low Poly)
   const hullMat = lowPoly
     ? new THREE.MeshLambertMaterial({ color: liv.hull, flatShading: true })
     : new THREE.MeshPhysicalMaterial({
@@ -214,12 +214,14 @@ function buildRigInternal(
         map: skinMaps?.map ?? null,
         roughnessMap: skinMaps?.roughnessMap ?? null,
         bumpMap: skinMaps?.bumpMap ?? null,
-        bumpScale: 0.042,
-        metalness: liv.metalness,
-        roughness: liv.roughness,
-        clearcoat: 0.08,
-        clearcoatRoughness: 0.56,
-        envMapIntensity: 0.24,
+        bumpScale: 0.048,
+        metalness: Math.min(0.78, liv.metalness + 0.08),
+        roughness: Math.max(0.18, liv.roughness - 0.04),
+        clearcoat: 0.28,
+        clearcoatRoughness: 0.34,
+        sheen: 0.14,
+        sheenRoughness: 0.45,
+        envMapIntensity: 0.38,
       });
 
   const wingMat = lowPoly
@@ -229,46 +231,49 @@ function buildRigInternal(
         map: skinMaps?.map ?? null,
         roughnessMap: skinMaps?.roughnessMap ?? null,
         bumpMap: skinMaps?.bumpMap ?? null,
-        bumpScale: 0.036,
-        metalness: Math.min(0.4, liv.metalness + 0.02),
-        roughness: Math.min(0.82, liv.roughness + 0.04),
-        clearcoat: 0.06,
-        clearcoatRoughness: 0.6,
-        envMapIntensity: 0.22,
+        bumpScale: 0.042,
+        metalness: Math.min(0.72, liv.metalness + 0.06),
+        roughness: Math.max(0.22, liv.roughness),
+        clearcoat: 0.22,
+        clearcoatRoughness: 0.38,
+        envMapIntensity: 0.34,
       });
 
   const accentMat = lowPoly
     ? new THREE.MeshLambertMaterial({ color: liv.accent, flatShading: true })
-    : new THREE.MeshStandardMaterial({
+    : new THREE.MeshPhysicalMaterial({
         color: liv.accent,
-        roughness: 0.62,
-        metalness: 0.12,
-        envMapIntensity: 0.2,
+        roughness: 0.38,
+        metalness: 0.25,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 0.32,
       });
 
   const radomeMat = lowPoly
     ? new THREE.MeshLambertMaterial({ color: liv.radome, flatShading: true })
     : new THREE.MeshStandardMaterial({
         color: liv.radome,
-        roughness: 0.78,
-        metalness: 0.08,
-        envMapIntensity: 0.16,
+        roughness: 0.68,
+        metalness: 0.12,
+        envMapIntensity: 0.22,
       });
 
   const titaniumMat = lowPoly
     ? new THREE.MeshLambertMaterial({ color: 0x7a848e, flatShading: true })
-    : new THREE.MeshStandardMaterial({
-        color: 0x7a848e,
-        roughness: 0.44,
-        metalness: 0.55,
-        envMapIntensity: 0.35,
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x8a95a0,
+        roughness: 0.32,
+        metalness: 0.72,
+        clearcoat: 0.18,
+        envMapIntensity: 0.46,
       });
 
   const intakeDarkMat = new THREE.MeshBasicMaterial({
-    color: 0x10161c,
+    color: 0x0b1016,
   });
 
-  // Clean low-glare smoked cockpit canopy glass
+  // Anti-glare tinted fighter HUD canopy glass with subtle iridescence
   const canopyMat = lowPoly
     ? new THREE.MeshLambertMaterial({
         color: 0x223b4e,
@@ -277,14 +282,16 @@ function buildRigInternal(
         opacity: 0.85,
       })
     : new THREE.MeshPhysicalMaterial({
-        color: 0x1e3242,
-        roughness: 0.3,
-        metalness: 0.1,
-        clearcoat: 0.18,
-        clearcoatRoughness: 0.36,
-        envMapIntensity: 0.32,
+        color: 0x182d3d,
+        roughness: 0.16,
+        metalness: 0.14,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.18,
+        iridescence: 0.24,
+        iridescenceIOR: 1.35,
+        envMapIntensity: 0.42,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.84,
       });
 
   // 1. Sleek Blended Lifting-Body Fuselage (forward = -Z)

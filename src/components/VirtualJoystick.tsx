@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Zap } from 'lucide-react';
 
 interface VirtualJoystickProps {
@@ -9,6 +9,9 @@ interface VirtualJoystickProps {
   boostCooldownSec: number;
   boostCooldownMaxSec: number;
   compact?: boolean;
+  boostLabel?: string;
+  onLabel?: string;
+  waitLabel?: string;
 }
 
 /**
@@ -25,6 +28,9 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
   boostCooldownSec,
   boostCooldownMaxSec,
   compact = false,
+  boostLabel = 'Boost',
+  onLabel = 'ON',
+  waitLabel = 'Wait',
 }) => {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
@@ -115,6 +121,14 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
 
   const isCoolingDown = !isBoosting && boostCooldownSec > 0.05;
   const boostReady = !isCoolingDown && boostCharge >= 12;
+
+  useEffect(() => {
+    if (isCoolingDown) {
+      boostPointerIdRef.current = null;
+      onBoost(false);
+    }
+  }, [isCoolingDown, onBoost]);
+
   const activeRingAlpha = dragging ? 0.3 + tilt * 0.65 : 0.16;
 
   const btnSize = compact ? 54 : 62;
@@ -276,14 +290,14 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
               {boostCooldownSec.toFixed(1)}s
             </span>
             <span className="font-racing text-[8px] uppercase tracking-wider text-amber-200/70">
-              Wait
+              {waitLabel}
             </span>
           </>
         ) : (
           <>
             <Zap className="h-5 w-5" />
             <span className="font-racing text-[9px] font-semibold">
-              {isBoosting ? 'ON' : 'Boost'}
+              {isBoosting ? onLabel : boostLabel}
             </span>
           </>
         )}

@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Cpu,
   Gamepad2,
+  Globe,
   Layers,
   Map,
   RotateCcw,
+  Search,
   Sparkles,
   Volume2,
   X,
@@ -16,6 +18,7 @@ import {
   CameraModeId,
   CloudDensityId,
   ColorGradeId,
+  ControlModeId,
   DEFAULT_SETTINGS,
   DensityLevelId,
   DifficultyId,
@@ -28,7 +31,9 @@ import {
   TRACK_SPECS,
   WaterQualityId,
   WeatherId,
+  WorldSurfaceType,
 } from '../game/types';
+import { LANGUAGE_OPTIONS, LanguageId, getTranslations } from '../game/i18n';
 
 export type SettingsTab = 'graphics' | 'controls' | 'course' | 'audio';
 
@@ -53,11 +58,9 @@ function SegmentedRow<T extends string | number>({
   onSelect: (val: T) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#cfe2d5]/65">
-        {label}
-      </span>
-      <div className="flex flex-wrap gap-1 rounded-xl border border-white/8 bg-black/40 p-1">
+    <div className="space-y-2">
+      <div className="text-xs font-medium text-[#d2e4d9]/72">{label}</div>
+      <div className="grid auto-cols-fr grid-flow-col gap-1 rounded-xl border border-white/10 bg-black/45 p-1">
         {options.map((opt) => {
           const active = opt.value === value;
           return (
@@ -65,10 +68,10 @@ function SegmentedRow<T extends string | number>({
               key={String(opt.value)}
               type="button"
               onClick={() => onSelect(opt.value)}
-              className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'bg-emerald-400 text-[#05140d]'
-                  : 'text-[#d4e6da]/75 hover:bg-white/8 hover:text-white'
+                  ? 'bg-emerald-400 text-[#04130c] shadow-[0_2px_14px_rgba(52,211,153,0.32)]'
+                  : 'text-[#d4e6da]/75 hover:bg-white/6 hover:text-white'
               }`}
             >
               {opt.label}
@@ -95,13 +98,22 @@ function ToggleRow({
     <button
       type="button"
       onClick={() => onToggle(!checked)}
-      className="flex w-full items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.07] cursor-pointer"
+      className={`flex w-full items-center justify-between gap-4 rounded-2xl border px-4 py-3 text-start transition-all cursor-pointer ${
+        checked
+          ? 'border-emerald-400/30 bg-emerald-500/[0.06]'
+          : 'border-white/8 bg-white/[0.02] hover:bg-white/[0.05]'
+      }`}
     >
-      <div>
-        <div className="text-sm font-medium text-[#f2f7f3]">{label}</div>
-        {description && <div className="text-[11px] text-[#c7dcd0]/58">{description}</div>}
+      <div className="min-w-0">
+        <div className="text-sm font-semibold text-[#f3f8f5]">{label}</div>
+        {description && (
+          <div className="mt-0.5 text-[11.5px] leading-snug text-[#c7dcd0]/62">
+            {description}
+          </div>
+        )}
       </div>
       <div
+        dir="ltr"
         className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
           checked ? 'bg-emerald-400' : 'bg-white/15'
         }`}
@@ -125,6 +137,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   initialTab = 'graphics',
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [worldSearch, setWorldSearch] = useState('');
+  const [surfaceFilter, setSurfaceFilter] = useState<'all' | WorldSurfaceType>('all');
+  const t = getTranslations(settings.language);
 
   const update = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -146,43 +161,99 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     });
   };
 
+  const allBiomes = useMemo(() => Object.keys(BIOME_SPECS) as BiomeId[], []);
+  const filteredBiomes = useMemo(() => {
+    const q = worldSearch.trim().toLowerCase();
+    return allBiomes.filter((id) => {
+      const spec = BIOME_SPECS[id];
+      if (surfaceFilter !== 'all' && spec.surfaceType !== surfaceFilter) return false;
+      if (
+        q &&
+        !spec.name.toLowerCase().includes(q) &&
+        !spec.subtitle.toLowerCase().includes(q) &&
+        !spec.surfaceType.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [allBiomes, surfaceFilter, worldSearch]);
+
+  const activePolyLabel = POLY_MODES[settings.polyMode].label;
+  const activeBiomeName = BIOME_SPECS[settings.biome].name;
+  const activeControlLabel =
+    settings.controlMode === 'slide'
+      ? t.modeSlide
+      : settings.controlMode === 'joystick'
+      ? t.modeJoystick
+      : t.modeKeysOnly;
+
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-end bg-black/55 p-3 sm:p-6">
+    <div className="fixed inset-0 z-30 flex items-center justify-end bg-black/62 p-3 backdrop-blur-[2px] sm:p-6">
       <div
-        className="flex h-full max-h-[820px] w-full max-w-[490px] flex-col overflow-hidden rounded-3xl border border-white/14 bg-[#070d11]/98 shadow-2xl shadow-black/80"
+        className="relative flex h-full max-h-[min(840px,100%)] w-full max-w-[540px] flex-col overflow-hidden rounded-3xl border border-white/14 bg-[#050a0f]/95 shadow-[0_24px_90px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
         role="dialog"
         aria-modal="true"
-        aria-label="Settings"
+        aria-label={t.settings}
       >
+        {/* Crisp top specular edge */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none h-px w-full shrink-0 bg-gradient-to-r from-transparent via-emerald-400/55 to-transparent"
+        />
+
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-          <div>
-            <h2 className="font-display text-xl font-bold tracking-tight text-[#f6faf7]">
-              Settings
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/8 px-6 py-4">
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-[#f8fafc]">
+              {t.settings}
             </h2>
-            <p className="text-[11px] text-[#c8ded0]/60">
-              All changes apply instantly across the open world
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#cde0d5]/62">
+              <span>{activePolyLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activeBiomeName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activeControlLabel}</span>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close settings"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 text-[#dcece2]/75 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-          >
-            <X className="h-4.5 w-4.5" />
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex h-10 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.03] px-2.5">
+              <Globe className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+              <select
+                aria-label={t.languageLabel}
+                value={settings.language}
+                onChange={(e) => update('language', e.target.value as LanguageId)}
+                className="bg-transparent text-xs font-semibold text-[#f3f8f5] focus:outline-none cursor-pointer"
+              >
+                {LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} className="bg-[#081216] text-white">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.close}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.03] text-[#dcece2]/80 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
+          </div>
         </div>
 
-        {/* Modern Icon Tabs */}
-        <div className="border-b border-white/10 px-5 py-2.5">
-          <div className="grid grid-cols-4 gap-1 rounded-2xl bg-black/40 p-1">
+        {/* Modern Navigation Tabs */}
+        <div className="shrink-0 border-b border-white/8 px-6 py-3">
+          <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-white/8 bg-black/50 p-1">
             {(
               [
-                { id: 'graphics', label: 'Graphics', icon: Sparkles },
-                { id: 'controls', label: 'Controls', icon: Gamepad2 },
-                { id: 'course', label: 'Course', icon: Map },
-                { id: 'audio', label: 'Audio', icon: Volume2 },
+                { id: 'graphics', label: t.tabGraphics, icon: Sparkles },
+                { id: 'controls', label: t.tabControls, icon: Gamepad2 },
+                { id: 'course', label: t.tabWorlds, icon: Map },
+                { id: 'audio', label: t.tabAudio, icon: Volume2 },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -192,10 +263,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`flex h-9.5 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'bg-[#132422] text-emerald-300 border border-emerald-400/35'
-                      : 'text-[#d1e4d7]/70 hover:text-white'
+                      ? 'bg-emerald-400 text-[#04130c] shadow-[0_2px_14px_rgba(52,211,153,0.3)]'
+                      : 'text-[#d1e4d7]/72 hover:bg-white/6 hover:text-white'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -207,24 +278,27 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="verdant-scroll flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <div className="verdant-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {tab === 'graphics' && (
             <>
-              {/* Hero Poly Mode Cards: Low Poly / Medium Poly / High Poly / Ultra Poly */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                  <Cpu className="h-3.5 w-3.5" />
-                  <span>Poly & Performance Mode</span>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-emerald-300">
+                    {t.polyTierLabel}
+                  </span>
+                  <span className="font-racing text-[11px] text-[#cfe2d5]/55">
+                    {activePolyLabel}
+                  </span>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {(
                     [
-                      { id: 'lowpoly', icon: Zap, accent: 'border-amber-400/55 bg-amber-500/12 text-amber-200' },
-                      { id: 'mediumpoly', icon: Cpu, accent: 'border-emerald-400/55 bg-emerald-500/12 text-emerald-200' },
-                      { id: 'highpoly', icon: Layers, accent: 'border-indigo-400/55 bg-indigo-500/12 text-indigo-200' },
-                      { id: 'ultrapoly', icon: Sparkles, accent: 'border-sky-400/60 bg-sky-500/16 text-sky-200' },
+                      { id: 'lowpoly', icon: Zap, ring: 'border-amber-400/60 bg-amber-500/12 text-amber-200' },
+                      { id: 'mediumpoly', icon: Cpu, ring: 'border-emerald-400/60 bg-emerald-500/12 text-emerald-200' },
+                      { id: 'highpoly', icon: Layers, ring: 'border-indigo-400/60 bg-indigo-500/12 text-indigo-200' },
+                      { id: 'ultrapoly', icon: Sparkles, ring: 'border-sky-400/65 bg-sky-500/14 text-sky-200' },
                     ] as const
-                  ).map(({ id, icon: Icon, accent }) => {
+                  ).map(({ id, icon: Icon, ring }) => {
                     const cfg = POLY_MODES[id];
                     const active = settings.polyMode === id;
                     return (
@@ -232,21 +306,18 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         key={id}
                         type="button"
                         onClick={() => applyPolyMode(id)}
-                        className={`flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                        className={`flex flex-col items-start rounded-2xl border px-4 py-3 text-start transition-all cursor-pointer ${
                           active
-                            ? accent
-                            : 'border-white/10 bg-white/[0.03] text-[#d8e8dd] hover:bg-white/[0.07]'
+                            ? ring
+                            : 'border-white/8 bg-white/[0.025] text-[#dcece2] hover:bg-white/[0.06]'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5">
-                          <Icon className="h-4.5 w-4.5 shrink-0" />
-                          <div>
-                            <div className="text-sm font-bold text-[#f6faf7]">{cfg.label}</div>
-                            <div className="text-[10.5px] leading-snug text-[#cfe2d5]/70">{cfg.subtitle}</div>
-                          </div>
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-sm font-bold">{cfg.label}</span>
+                          <Icon className="h-4 w-4 shrink-0 opacity-85" />
                         </div>
-                        <span className="font-racing text-[10px] font-bold uppercase tracking-wider shrink-0 ml-2">
-                          {active ? 'Active' : 'Use'}
+                        <span className="mt-1 text-[11px] leading-snug opacity-75">
+                          {cfg.subtitle}
                         </span>
                       </button>
                     );
@@ -254,23 +325,20 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
               </div>
 
-              <div className="h-px bg-white/8" />
-
-              <SegmentedRow<ResolutionScaleId>
-                label="Resolution Scale"
-                value={settings.resolutionScale}
-                onSelect={(v) => update('resolutionScale', v)}
-                options={[
-                  { value: 0.65, label: '0.65x' },
-                  { value: 0.75, label: '0.75x' },
-                  { value: 1, label: '1.0x' },
-                  { value: 'native', label: 'Native' },
-                ]}
-              />
-
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <SegmentedRow<ResolutionScaleId>
+                  label={t.renderResLabel}
+                  value={settings.resolutionScale}
+                  onSelect={(v) => update('resolutionScale', v)}
+                  options={[
+                    { value: 0.65, label: '65%' },
+                    { value: 0.75, label: '75%' },
+                    { value: 1, label: '100%' },
+                    { value: 'native', label: 'Max' },
+                  ]}
+                />
                 <SegmentedRow<ShadowQualityId>
-                  label="Shadows"
+                  label={t.shadowsLabel}
                   value={settings.shadowQuality}
                   onSelect={(v) => update('shadowQuality', v)}
                   options={[
@@ -280,29 +348,26 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   ]}
                 />
                 <SegmentedRow<WaterQualityId>
-                  label="Water"
+                  label={t.surfaceShadersLabel}
                   value={settings.waterQuality}
                   onSelect={(v) => update('waterQuality', v)}
                   options={[
-                    { value: 'standard', label: 'Fast' },
+                    { value: 'standard', label: 'Std' },
                     { value: 'ultra', label: 'Ultra' },
                   ]}
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
                 <SegmentedRow<DensityLevelId>
-                  label="Trees & Rocks"
+                  label={t.sceneryDensityLabel}
                   value={settings.treeDensity}
                   onSelect={(v) => update('treeDensity', v)}
                   options={[
                     { value: 'low', label: 'Low' },
                     { value: 'medium', label: 'Med' },
-                    { value: 'high', label: 'High' },
+                    { value: 'high', label: 'Full' },
                   ]}
                 />
                 <SegmentedRow<CloudDensityId>
-                  label="Clouds"
+                  label={t.cloudsLabel}
                   value={settings.cloudDensity}
                   onSelect={(v) => update('cloudDensity', v)}
                   options={[
@@ -311,34 +376,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     { value: 'full', label: 'Full' },
                   ]}
                 />
-              </div>
-
-              <SegmentedRow<BiomeId>
-                label="World Mode & Atmosphere"
-                value={settings.biome}
-                onSelect={(v) => update('biome', v)}
-                options={(Object.keys(BIOME_SPECS) as BiomeId[]).map((id) => ({
-                  value: id,
-                  label:
-                    id === 'morning_meadow'
-                      ? 'Coast'
-                      : id === 'golden_greenhouse'
-                      ? 'Sunset'
-                      : id === 'dewy_dusk'
-                      ? 'Twilight'
-                      : id === 'volcano_lava'
-                      ? 'Volcano'
-                      : id === 'toxic_chemical'
-                      ? 'Chemical'
-                      : id === 'arctic_glacier'
-                      ? 'Glacier'
-                      : 'Cyber',
-                }))}
-              />
-
-              <div className="grid grid-cols-2 gap-3">
                 <SegmentedRow<ColorGradeId>
-                  label="Color Grade"
+                  label={t.colorGradingLabel}
                   value={settings.colorGrading}
                   onSelect={(v) => update('colorGrading', v)}
                   options={[
@@ -348,40 +387,41 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     { value: 'natural', label: 'Real' },
                   ]}
                 />
-                <SegmentedRow<WeatherId>
-                  label="Weather"
-                  value={settings.weather}
-                  onSelect={(v) => update('weather', v)}
-                  options={[
-                    { value: 'clear', label: 'Clear' },
-                    { value: 'pollen', label: 'Mist' },
-                    { value: 'rain', label: 'Rain' },
-                  ]}
-                />
               </div>
+
+              <SegmentedRow<WeatherId>
+                label={t.weatherLabel}
+                value={settings.weather}
+                onSelect={(v) => update('weather', v)}
+                options={[
+                  { value: 'clear', label: t.weatherClear },
+                  { value: 'pollen', label: t.weatherMist },
+                  { value: 'rain', label: t.weatherRain },
+                ]}
+              />
 
               <div className="space-y-2 pt-1">
                 <ToggleRow
-                  label="Bloom Glow"
-                  description="Soft sunlight & afterburner glow"
+                  label={t.bloomLabel}
+                  description={t.bloomDesc}
                   checked={settings.bloomEnabled}
                   onToggle={(v) => update('bloomEnabled', v)}
                 />
                 <ToggleRow
-                  label="Motion Blur"
-                  description="Radial speed blur at high velocity"
+                  label={t.motionBlurLabel}
+                  description={t.motionBlurDesc}
                   checked={settings.motionBlur}
                   onToggle={(v) => update('motionBlur', v)}
                 />
                 <ToggleRow
-                  label="Dynamic Speed FOV"
-                  description="Wider camera view during boost bursts"
+                  label={t.dynamicFovLabel}
+                  description={t.dynamicFovDesc}
                   checked={settings.fovDynamic}
                   onToggle={(v) => update('fovDynamic', v)}
                 />
                 <ToggleRow
-                  label="FPS Counter"
-                  description="Compact live frame rate readout"
+                  label={t.fpsCounterLabel}
+                  description={t.fpsCounterDesc}
                   checked={settings.showFps}
                   onToggle={(v) => update('showFps', v)}
                 />
@@ -391,12 +431,40 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
           {tab === 'controls' && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-white/8 bg-white/[0.03] px-4 py-3">
+              {/* Language Selector Grid */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#d2e4d9]/75">
+                  <Globe className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>{t.languageLabel}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const active = settings.language === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => update('language', opt.id)}
+                        className={`flex h-10 items-center justify-between rounded-xl border px-3 text-xs font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'border-emerald-400/65 bg-emerald-400 text-[#04130c]'
+                            : 'border-white/10 bg-white/[0.03] text-[#dcece2]/80 hover:bg-white/[0.07] hover:text-white'
+                        }`}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        <span className="font-racing text-[10px] opacity-70">{opt.short}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5">
                 <label
                   htmlFor="settings-nametag"
-                  className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[#cfe2d5]/65"
+                  className="mb-1.5 block text-xs font-medium text-[#cfe2d5]/75"
                 >
-                  Pilot Name Tag
+                  {t.pilotNameLabel}
                 </label>
                 <input
                   id="settings-nametag"
@@ -405,25 +473,42 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   value={settings.playerName}
                   onChange={(e) => update('playerName', e.target.value)}
                   placeholder="ACE-01"
-                  className="h-10 w-full rounded-xl border border-white/12 bg-black/40 px-3 font-racing text-sm font-bold text-[#f6faf7] focus:border-emerald-400/60 focus:outline-none"
+                  className="h-10 w-full rounded-xl border border-white/12 bg-black/50 px-3.5 font-racing text-sm font-bold text-[#f6faf7] focus:border-emerald-400/65 focus:outline-none"
                 />
               </div>
 
-              <SegmentedRow<CameraModeId>
-                label="Camera View"
-                value={settings.cameraMode}
-                onSelect={(v) => update('cameraMode', v)}
+              <SegmentedRow<ControlModeId>
+                label={t.controlModeLabel}
+                value={settings.controlMode}
+                onSelect={(v) =>
+                  onChange({
+                    ...settings,
+                    controlMode: v,
+                    showJoystick: v === 'joystick',
+                  })
+                }
                 options={[
-                  { value: 'chase', label: 'Chase' },
-                  { value: 'close', label: 'Close' },
-                  { value: 'overhead', label: 'Overhead' },
+                  { value: 'slide', label: t.modeSlide },
+                  { value: 'joystick', label: t.modeJoystick },
+                  { value: 'keyboard', label: t.modeKeysOnly },
                 ]}
               />
 
-              <div className="rounded-xl border border-white/8 bg-white/[0.03] px-4 py-3.5">
-                <div className="mb-2 flex items-center justify-between text-xs font-medium">
-                  <span className="text-[#dcece2]/85">Joystick Sensitivity</span>
-                  <span className="font-racing text-emerald-300">
+              <SegmentedRow<CameraModeId>
+                label={t.cameraViewLabel}
+                value={settings.cameraMode}
+                onSelect={(v) => update('cameraMode', v)}
+                options={[
+                  { value: 'chase', label: t.camChase },
+                  { value: 'close', label: t.camClose },
+                  { value: 'overhead', label: t.camOverhead },
+                ]}
+              />
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5">
+                <div className="mb-2.5 flex items-center justify-between text-xs font-medium">
+                  <span className="text-[#dcece2]/85">{t.sensitivityLabel}</span>
+                  <span className="font-racing font-bold text-emerald-300">
                     {settings.joystickSensitivity.toFixed(1)}x
                   </span>
                 </div>
@@ -440,38 +525,38 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
               <div className="space-y-2">
                 <ToggleRow
-                  label="Virtual Joystick"
-                  description="Smooth touch & mouse flight stick"
-                  checked={settings.showJoystick}
-                  onToggle={(v) => update('showJoystick', v)}
+                  label={t.autopilotLabel}
+                  description={t.autopilotDesc}
+                  checked={settings.autopilot}
+                  onToggle={(v) => update('autopilot', v)}
                 />
                 <ToggleRow
-                  label="Easy Flight Assist"
-                  description="Gentle optional guidance near course gates"
+                  label={t.assistLabel}
+                  description={t.assistDesc}
                   checked={settings.autoAssist}
                   onToggle={(v) => update('autoAssist', v)}
                 />
                 <ToggleRow
-                  label="Invert Up / Down"
-                  description="Pull down to climb like a classic yoke"
+                  label={t.invertPitchLabel}
+                  description={t.invertPitchDesc}
                   checked={settings.invertPitch}
                   onToggle={(v) => update('invertPitch', v)}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <SegmentedRow<HudStyleId>
-                  label="HUD Layout"
+                  label={t.hudLayoutLabel}
                   value={settings.hudStyle}
                   onSelect={(v) => update('hudStyle', v)}
                   options={[
-                    { value: 'standard', label: 'Full' },
-                    { value: 'compact', label: 'Compact' },
-                    { value: 'minimal', label: 'Min' },
+                    { value: 'standard', label: t.hudFull },
+                    { value: 'compact', label: t.hudCompact },
+                    { value: 'minimal', label: t.hudMin },
                   ]}
                 />
                 <SegmentedRow<'kmh' | 'mph'>
-                  label="Speed Unit"
+                  label={t.speedUnitLabel}
                   value={settings.speedUnit}
                   onSelect={(v) => update('speedUnit', v)}
                   options={[
@@ -483,20 +568,20 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
               <div className="space-y-2">
                 <ToggleRow
-                  label="Airspace Mini-Map"
-                  description="Show course route, jets & outer boundary"
+                  label={t.minimapLabel}
+                  description={t.minimapDesc}
                   checked={settings.showMinimap}
                   onToggle={(v) => update('showMinimap', v)}
                 />
                 <ToggleRow
-                  label="Controls Hint"
-                  description="Show keyboard hint when joystick is hidden"
+                  label={t.controlsHintLabel}
+                  description={t.controlsHintDesc}
                   checked={settings.showControlsHint}
                   onToggle={(v) => update('showControlsHint', v)}
                 />
                 <ToggleRow
-                  label="Lock HUD Controls"
-                  description="Hide quick icons while flying (toggle with H)"
+                  label={t.lockHudLabel}
+                  description={t.lockHudDesc}
                   checked={settings.hudLocked}
                   onToggle={(v) => update('hudLocked', v)}
                 />
@@ -505,13 +590,65 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           )}
 
           {tab === 'course' && (
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                  World Mode (Hazards & Terrain)
-                </span>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(Object.keys(BIOME_SPECS) as BiomeId[]).map((id) => {
+            <div className="space-y-5">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-emerald-300">
+                    {t.worldsHeader}
+                  </span>
+                  <span className="font-racing text-[11px] text-[#cfe2d5]/55">
+                    {filteredBiomes.length} / {allBiomes.length} {t.worldsCountSuffix}
+                  </span>
+                </div>
+
+                {/* Search + Surface Filter Bar for 50 Worlds */}
+                <div className="flex flex-col gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#cfe2d5]/45" />
+                    <input
+                      type="text"
+                      value={worldSearch}
+                      onChange={(e) => setWorldSearch(e.target.value)}
+                      placeholder={t.searchWorldsPlaceholder}
+                      className="h-9.5 w-full rounded-xl border border-white/10 bg-black/45 ps-9 pe-3 text-xs text-[#f4f8f3] placeholder:text-[#cfe2d5]/40 focus:border-emerald-400/60 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1 rounded-xl border border-white/8 bg-black/40 p-1">
+                    {(
+                      [
+                        { id: 'all', label: t.allFilter, dot: '#34d399' },
+                        { id: 'water', label: 'Water', dot: '#38bdf8' },
+                        { id: 'lava', label: 'Lava', dot: '#f97316' },
+                        { id: 'acid', label: 'Acid', dot: '#a3e635' },
+                        { id: 'ice', label: 'Ice', dot: '#bae6fd' },
+                        { id: 'cyber', label: 'Cyber', dot: '#e879f9' },
+                      ] as const
+                    ).map((cat) => {
+                      const active = surfaceFilter === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setSurfaceFilter(cat.id)}
+                          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white/16 text-white'
+                              : 'text-[#cde0d5]/65 hover:text-white'
+                          }`}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: cat.dot }}
+                          />
+                          <span>{cat.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {filteredBiomes.map((id) => {
                     const spec = BIOME_SPECS[id];
                     const active = settings.biome === id;
                     return (
@@ -519,21 +656,21 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         key={id}
                         type="button"
                         onClick={() => update('biome', id)}
-                        className={`flex items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                        className={`flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-start transition-all cursor-pointer ${
                           active
-                            ? 'border-emerald-400/60 bg-emerald-500/14'
-                            : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07]'
+                            ? 'border-emerald-400/60 bg-emerald-500/12 shadow-[0_4px_20px_rgba(16,185,129,0.12)]'
+                            : 'border-white/8 bg-white/[0.025] hover:bg-white/[0.06]'
                         }`}
                       >
                         <span
-                          className="mt-1 h-4 w-1.5 rounded-full shrink-0"
+                          className="mt-1 h-3 w-3 rounded-[4px] shrink-0"
                           style={{ backgroundColor: spec.accentHex }}
                         />
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#f4f8f3] truncate">
+                          <div className="truncate text-xs font-bold text-[#f4f8f3]">
                             {spec.name}
                           </div>
-                          <div className="text-[10.5px] leading-snug text-[#c8ded0]/65">
+                          <div className="mt-0.5 text-[11px] leading-snug text-[#c8ded0]/62">
                             {spec.subtitle}
                           </div>
                         </div>
@@ -543,11 +680,16 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#cfe2d5]/65">
-                  Open-World Map
-                </span>
-                <div className="grid grid-cols-1 gap-2">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-emerald-300">
+                    {t.mapsHeader}
+                  </span>
+                  <span className="font-racing text-[11px] text-[#cfe2d5]/55">
+                    {TRACK_SPECS.length} {t.mapsCountSuffix}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {TRACK_SPECS.map((track) => {
                     const active = settings.track === track.id;
                     return (
@@ -555,17 +697,17 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         key={track.id}
                         type="button"
                         onClick={() => update('track', track.id)}
-                        className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer ${
+                        className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-start transition-all cursor-pointer ${
                           active
-                            ? 'border-emerald-400/55 bg-emerald-500/12'
-                            : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07]'
+                            ? 'border-emerald-400/60 bg-emerald-500/12'
+                            : 'border-white/8 bg-white/[0.025] hover:bg-white/[0.06]'
                         }`}
                       >
-                        <div>
-                          <div className="text-sm font-bold text-[#f4f8f3]">{track.name}</div>
-                          <div className="text-[11px] text-[#c8ded0]/62">{track.description}</div>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-[#f4f8f3]">{track.name}</div>
+                          <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[#c8ded0]/62">{track.description}</div>
                         </div>
-                        <span className="font-racing text-xs text-emerald-300 whitespace-nowrap shrink-0">
+                        <span className="font-racing text-[10.5px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
                           {track.lengthLabel}
                         </span>
                       </button>
@@ -575,7 +717,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
 
               <SegmentedRow<number>
-                label="Laps"
+                label={t.raceLapsLabel}
                 value={settings.laps}
                 onSelect={(v) => update('laps', v)}
                 options={[
@@ -588,11 +730,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               />
 
               <SegmentedRow<number>
-                label="AI Opponents"
+                label={t.aiOpponentsLabel}
                 value={settings.aiCount}
                 onSelect={(v) => update('aiCount', v)}
                 options={[
-                  { value: 0, label: 'Solo' },
+                  { value: 0, label: t.solo },
                   { value: 2, label: '2' },
                   { value: 3, label: '3' },
                   { value: 4, label: '4' },
@@ -601,13 +743,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               />
 
               <SegmentedRow<DifficultyId>
-                label="AI Difficulty"
+                label={t.aiDifficultyLabel}
                 value={settings.difficulty}
                 onSelect={(v) => update('difficulty', v)}
                 options={[
-                  { value: 'sprout', label: 'Easy' },
-                  { value: 'bloom', label: 'Medium' },
-                  { value: 'wild', label: 'Hard' },
+                  { value: 'sprout', label: t.diffEasy },
+                  { value: 'bloom', label: t.diffMedium },
+                  { value: 'wild', label: t.diffHard },
                 ]}
               />
             </div>
@@ -616,15 +758,15 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           {tab === 'audio' && (
             <div className="space-y-4">
               <ToggleRow
-                label="Sound Effects"
-                description="Jet turbine hum, rings, coins, boost & lap chimes"
+                label={t.soundFxLabel}
+                description={t.soundFxDesc}
                 checked={settings.soundEnabled}
                 onToggle={(v) => update('soundEnabled', v)}
               />
-              <div className="rounded-xl border border-white/8 bg-white/[0.03] px-4 py-3.5">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5">
                 <div className="mb-2.5 flex items-center justify-between text-xs font-medium">
-                  <span className="text-[#dcece2]/85">Master Volume</span>
-                  <span className="font-racing text-emerald-300">
+                  <span className="text-[#dcece2]/85">{t.masterVolumeLabel}</span>
+                  <span className="font-racing font-bold text-emerald-300">
                     {Math.round(settings.soundVolume * 100)}%
                   </span>
                 </div>
@@ -643,14 +785,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-white/10 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/8 px-6 py-3.5">
           <button
             type="button"
-            onClick={() => onChange({ ...DEFAULT_SETTINGS })}
-            className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[#cfe2d5]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+            onClick={() => onChange({ ...DEFAULT_SETTINGS, language: settings.language })}
+            className="flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#cfe2d5]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset</span>
+            <span>{t.reset}</span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -661,17 +803,17 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   onClose();
                   onRestartRace();
                 }}
-                className="rounded-xl border border-white/15 px-3.5 py-2 text-xs font-semibold text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
+                className="h-10 rounded-xl border border-white/14 px-4 text-xs font-semibold text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
               >
-                Restart
+                {t.restart}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl bg-emerald-400 px-5 py-2 text-xs font-bold text-[#05140d] transition-colors hover:bg-emerald-300 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 rounded-xl bg-emerald-400 px-6 text-xs font-bold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer whitespace-nowrap shrink-0"
             >
-              Done
+              {t.done}
             </button>
           </div>
         </div>

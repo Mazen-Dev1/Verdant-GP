@@ -25,8 +25,10 @@ import {
   getNextDailyDay,
 } from '../game/progression';
 import { showRewardedAd } from '../game/adService';
+import { LanguageId, formatMissionText, getTranslations } from '../game/i18n';
 
 interface ShopModalProps {
+  language: LanguageId;
   progress: PlayerProgress;
   onClose: () => void;
   onSelectJet: (jetId: string) => void;
@@ -39,6 +41,7 @@ interface ShopModalProps {
 
 type ShopTab = 'coins' | 'ads' | 'missions' | 'daily';
 type CoinFilter = 'all' | 'free' | 'owned' | 'locked';
+type MissionFilter = 'all' | 'ready' | 'done';
 
 const TIER_STYLES: Record<JetTierId, string> = {
   common: 'text-slate-300 border-slate-500/35 bg-slate-500/10',
@@ -105,6 +108,7 @@ function StatBar({ label, value, color }: { label: string; value: number; color:
 }
 
 export const ShopModal: React.FC<ShopModalProps> = ({
+  language,
   progress,
   onClose,
   onSelectJet,
@@ -114,11 +118,25 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onClaimMission,
   onClaimDaily,
 }) => {
+  const t = getTranslations(language);
   const [tab, setTab] = useState<ShopTab>('coins');
   const [search, setSearch] = useState('');
   const [coinFilter, setCoinFilter] = useState<CoinFilter>('all');
+  const [missionFilter, setMissionFilter] = useState<MissionFilter>('all');
+  const [coinLimit, setCoinLimit] = useState(48);
+  const [adLimit, setAdLimit] = useState(48);
+  const [missionLimit, setMissionLimit] = useState(36);
   const [adActive, setAdActive] = useState<{ label: string; jetId?: string; secondsLeft: number } | null>(null);
   const [adLoading, setAdLoading] = useState(false);
+
+  useEffect(() => {
+    setCoinLimit(48);
+  }, [search, coinFilter, tab]);
+
+  useEffect(() => {
+    if (tab === 'ads') setAdLimit(48);
+    if (tab === 'missions') setMissionLimit(36);
+  }, [tab, missionFilter]);
 
   const handleTriggerRewardAd = async (label: string, jetId?: string) => {
     if (adActive || adLoading) return;
@@ -167,12 +185,21 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       if (coinFilter === 'free' && j.unlockType !== 'free') return false;
       if (coinFilter === 'owned' && !owned) return false;
       if (coinFilter === 'locked' && owned) return false;
-      if (q && !j.code.toLowerCase().includes(q) && !j.name.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !j.code.toLowerCase().includes(q) &&
+        !j.name.toLowerCase().includes(q) &&
+        !j.tier.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [coinFilter, search, unlockedSet]);
 
+  const visibleCoinJets = useMemo(() => coinJets.slice(0, coinLimit), [coinJets, coinLimit]);
   const adJets = useMemo(() => JET_CATALOG.filter((j) => j.unlockType === 'ad'), []);
+  const visibleAdJets = useMemo(() => adJets.slice(0, adLimit), [adJets, adLimit]);
   const claimableDaily = canClaimDailyToday(progress);
   const nextDailyDay = getNextDailyDay(progress);
   const claimableMissionsCount = useMemo(
@@ -185,22 +212,40 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     [progress]
   );
 
+  const indexedMissions = useMemo(() => {
+    return MISSIONS.map((m, idx) => {
+      const current = Math.min(m.target, getMissionValue(progress.stats, m.metric));
+      const claimed = progress.claimedMissions.includes(m.id);
+      const ready = !claimed && current >= m.target;
+      return { m, idx, current, claimed, ready };
+    }).filter((entry) => {
+      if (missionFilter === 'ready') return entry.ready;
+      if (missionFilter === 'done') return entry.claimed;
+      return true;
+    });
+  }, [missionFilter, progress]);
+
+  const visibleMissions = useMemo(
+    () => indexedMissions.slice(0, missionLimit),
+    [indexedMissions, missionLimit]
+  );
+
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/68 p-3 sm:p-6">
       <div
-        className="flex h-full max-h-[820px] w-full max-w-[1040px] flex-col overflow-hidden rounded-3xl border border-white/14 bg-[#070d11]/98 shadow-2xl shadow-black/80"
+        className="flex h-full max-h-[min(820px,100%)] w-full max-w-[1040px] flex-col overflow-hidden rounded-3xl border border-white/14 bg-[#070d11]/98 shadow-2xl shadow-black/80"
         role="dialog"
         aria-modal="true"
-        aria-label="Hangar and Shop"
+        aria-label={t.hangarTitle}
       >
         {/* Top Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4 sm:px-6">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4 sm:px-6">
           <div>
             <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#f6faf7]">
-              Hangar & Shop
+              {t.hangarTitle}
             </h2>
             <p className="text-xs text-[#cfe2d5]/65 font-racing">
-              {progress.unlockedJetIds.length} / {JET_CATALOG.length} Jets Unlocked
+              {progress.unlockedJetIds.length} / {JET_CATALOG.length} {t.jetsUnlocked}
             </p>
           </div>
 
@@ -212,7 +257,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close shop"
+              aria-label={t.close}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 text-[#dcece2]/80 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
             >
               <X className="h-4.5 w-4.5" />
@@ -221,14 +266,14 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         </div>
 
         {/* 4 Category Tabs: Coins / Ads / Missions / Daily */}
-        <div className="border-b border-white/10 px-5 py-2.5 sm:px-6">
+        <div className="shrink-0 border-b border-white/10 px-5 py-2.5 sm:px-6">
           <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-black/40 p-1">
             {(
               [
-                { id: 'coins', label: 'Coins', icon: Coins, badge: 0 },
-                { id: 'ads', label: 'Ads', icon: PlayCircle, badge: 0 },
-                { id: 'missions', label: 'Missions', icon: Target, badge: claimableMissionsCount },
-                { id: 'daily', label: 'Daily', icon: Gift, badge: claimableDaily ? 1 : 0 },
+                { id: 'coins', label: t.tabCoins, icon: Coins, badge: 0 },
+                { id: 'ads', label: t.tabAds, icon: PlayCircle, badge: 0 },
+                { id: 'missions', label: t.tabMissions, icon: Target, badge: claimableMissionsCount },
+                { id: 'daily', label: t.tabDaily, icon: Gift, badge: claimableDaily ? 1 : 0 },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -262,40 +307,47 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         </div>
 
         {/* Main Content */}
-        <div className="verdant-scroll flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="verdant-scroll min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
           {tab === 'coins' && (
             <div className="space-y-4">
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative w-full sm:max-w-[260px]">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#cfe2d5]/45" />
+                  <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#cfe2d5]/45" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search F-1 to F-200..."
-                    className="h-10 w-full rounded-xl border border-white/12 bg-black/40 pl-9 pr-3 text-xs text-[#f4f8f3] placeholder:text-[#cfe2d5]/40 focus:border-emerald-400/60 focus:outline-none"
+                    placeholder={t.searchJetsPlaceholder}
+                    className="h-10 w-full rounded-xl border border-white/12 bg-black/40 ps-9 pe-3 text-xs text-[#f4f8f3] placeholder:text-[#cfe2d5]/40 focus:border-emerald-400/60 focus:outline-none"
                   />
                 </div>
                 <div className="flex items-center gap-1 rounded-xl bg-black/35 p-1">
-                  {(['all', 'free', 'owned', 'locked'] as CoinFilter[]).map((f) => (
+                  {(
+                    [
+                      { id: 'all', label: t.filterAll },
+                      { id: 'free', label: t.filterFree },
+                      { id: 'owned', label: t.filterOwned },
+                      { id: 'locked', label: t.filterLocked },
+                    ] as const
+                  ).map((f) => (
                     <button
-                      key={f}
+                      key={f.id}
                       type="button"
-                      onClick={() => setCoinFilter(f)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer ${
-                        coinFilter === f
+                      onClick={() => setCoinFilter(f.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                        coinFilter === f.id
                           ? 'bg-white/15 text-white'
                           : 'text-[#d4e6da]/65 hover:text-white'
                       }`}
                     >
-                      {f}
+                      {f.label}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {coinJets.map((jet) => {
+                {visibleCoinJets.map((jet) => {
                   const owned = unlockedSet.has(jet.id);
                   const equipped = progress.selectedJetId === jet.id;
                   const canAfford = !jet.priceCoins || progress.coins >= jet.priceCoins;
@@ -337,7 +389,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         {equipped ? (
                           <div className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-400/20 text-xs font-semibold text-emerald-200">
                             <Check className="h-3.5 w-3.5" />
-                            <span>Equipped</span>
+                            <span>{t.equipped}</span>
                           </div>
                         ) : owned ? (
                           <button
@@ -345,7 +397,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             onClick={() => onSelectJet(jet.id)}
                             className="flex h-9 w-full items-center justify-center rounded-xl bg-white/12 text-xs font-semibold text-white transition-colors hover:bg-white/22 cursor-pointer"
                           >
-                            Equip
+                            {t.equip}
                           </button>
                         ) : (
                           <button
@@ -359,7 +411,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             }`}
                           >
                             {canAfford ? <Coins className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                            <span>{jet.priceCoins?.toLocaleString()} Coins</span>
+                            <span>{jet.priceCoins?.toLocaleString()} {t.coinsWord}</span>
                           </button>
                         )}
                       </div>
@@ -367,9 +419,20 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   );
                 })}
               </div>
+              {coinJets.length > visibleCoinJets.length && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCoinLimit((c) => c + 48)}
+                    className="h-10 rounded-xl border border-white/14 bg-white/[0.05] px-6 text-xs font-semibold text-[#f4f8f3] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
+                  >
+                    {t.showMore} ({visibleCoinJets.length} / {coinJets.length})
+                  </button>
+                </div>
+              )}
               {coinJets.length === 0 && (
                 <div className="py-12 text-center text-sm text-[#cfe2d5]/55">
-                  No jets match this filter.
+                  {t.noJetsMatch}
                 </div>
               )}
             </div>
@@ -382,25 +445,25 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2 text-sm font-bold text-[#f4f8f3]">
                     <Sparkles className="h-4 w-4 text-sky-300" />
-                    <span>Free Bonus Coins</span>
+                    <span>{t.freeBonusCoins}</span>
                   </div>
                   <p className="mt-0.5 text-xs text-[#cfe2d5]/75">
-                    Watch a short rewarded ad to earn +120 Coins anytime
+                    {t.freeBonusCoinsDesc}
                   </p>
                 </div>
                 <button
                   type="button"
                   disabled={adActive !== null || adLoading}
-                  onClick={() => handleTriggerRewardAd('+120 Bonus Coins')}
+                  onClick={() => handleTriggerRewardAd(`+120 ${t.coinsWord}`)}
                   className="flex h-10 items-center gap-2 rounded-xl bg-sky-400 px-5 text-xs font-bold text-[#04141f] transition-colors hover:bg-sky-300 disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   <PlayCircle className="h-4 w-4" />
-                  <span>{adLoading ? 'Loading...' : 'Watch Ad (+120)'}</span>
+                  <span>{adLoading ? t.loading : t.watchAd120}</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {adJets.map((jet) => {
+                {visibleAdJets.map((jet) => {
                   const owned = unlockedSet.has(jet.id);
                   const equipped = progress.selectedJetId === jet.id;
                   const need = jet.adsRequired ?? 1;
@@ -441,7 +504,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         {equipped ? (
                           <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl bg-emerald-400/20 text-xs font-semibold text-emerald-200">
                             <Check className="h-3.5 w-3.5" />
-                            <span>Equipped</span>
+                            <span>{t.equipped}</span>
                           </div>
                         ) : owned ? (
                           <button
@@ -449,19 +512,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             onClick={() => onSelectJet(jet.id)}
                             className="flex h-9 w-full items-center justify-center rounded-xl bg-white/12 text-xs font-semibold text-white hover:bg-white/22 cursor-pointer"
                           >
-                            Equip
+                            {t.equip}
                           </button>
                         ) : (
                           <button
                             type="button"
                             disabled={adActive !== null || adLoading}
                             onClick={() =>
-                              handleTriggerRewardAd(`Unlock progress for ${jet.code}`, jet.id)
+                              handleTriggerRewardAd(`${jet.code} · ${jet.name}`, jet.id)
                             }
                             className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-sky-400 text-xs font-bold text-[#05141f] hover:bg-sky-300 disabled:opacity-50 cursor-pointer font-racing"
                           >
                             <PlayCircle className="h-3.5 w-3.5" />
-                            <span>Watch ({done}/{need})</span>
+                            <span>{t.watch} ({done}/{need})</span>
                           </button>
                         )}
                       </div>
@@ -469,87 +532,138 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   );
                 })}
               </div>
+              {adJets.length > visibleAdJets.length && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdLimit((c) => c + 48)}
+                    className="h-10 rounded-xl border border-white/14 bg-white/[0.05] px-6 text-xs font-semibold text-[#f4f8f3] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
+                  >
+                    {t.showMore} ({visibleAdJets.length} / {adJets.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {tab === 'missions' && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {MISSIONS.map((m) => {
-                const current = Math.min(m.target, getMissionValue(progress.stats, m.metric));
-                const pct = Math.round((current / Math.max(1, m.target)) * 100);
-                const claimed = progress.claimedMissions.includes(m.id);
-                const ready = !claimed && current >= m.target;
-                const bonusJets = getJetsByMission(m.id);
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-racing text-[#cfe2d5]/70">
+                  {progress.claimedMissions.length} / {MISSIONS.length} {t.filterDone}
+                </div>
+                <div className="flex items-center gap-1 rounded-xl bg-black/35 p-1">
+                  {(
+                    [
+                      { id: 'all', label: `${t.filterAll} (${MISSIONS.length})` },
+                      { id: 'ready', label: `${t.filterReady} (${claimableMissionsCount})` },
+                      { id: 'done', label: `${t.filterDone} (${progress.claimedMissions.length})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setMissionFilter(f.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        missionFilter === f.id
+                          ? 'bg-white/15 text-white'
+                          : 'text-[#d4e6da]/65 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                return (
-                  <div
-                    key={m.id}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 ${
-                      claimed
-                        ? 'border-emerald-400/25 bg-emerald-500/[0.05]'
-                        : ready
-                        ? 'border-amber-400/55 bg-amber-500/10'
-                        : 'border-white/10 bg-white/[0.03]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-bold text-[#f6faf7]">{m.title}</div>
-                        <div className="mt-0.5 text-xs text-[#cfe2d5]/68">{m.description}</div>
-                      </div>
-                      <div className="flex flex-col items-end font-racing text-xs">
-                        <span className="flex items-center gap-1 text-amber-300 font-bold">
-                          <Coins className="h-3.5 w-3.5" />+{m.rewardCoins}
-                        </span>
-                        {bonusJets.length > 0 && (
-                          <span className="mt-0.5 text-[10px] text-emerald-300">
-                            +{bonusJets.map((j) => j.code).join(', ')}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {visibleMissions.map(({ m, idx, current, claimed, ready }) => {
+                  const pct = Math.round((current / Math.max(1, m.target)) * 100);
+                  const bonusJets = getJetsByMission(m.id);
+                  const text = formatMissionText(language, m.metric, m.target, m.title, m.description, idx);
+
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex flex-col justify-between rounded-2xl border p-4 ${
+                        claimed
+                          ? 'border-emerald-400/25 bg-emerald-500/[0.05]'
+                          : ready
+                          ? 'border-amber-400/55 bg-amber-500/10'
+                          : 'border-white/10 bg-white/[0.03]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-bold text-[#f6faf7]">{text.title}</div>
+                          <div className="mt-0.5 text-xs text-[#cfe2d5]/68">{text.description}</div>
+                        </div>
+                        <div className="flex flex-col items-end font-racing text-xs">
+                          <span className="flex items-center gap-1 text-amber-300 font-bold">
+                            <Coins className="h-3.5 w-3.5" />+{m.rewardCoins}
                           </span>
+                          {bonusJets.length > 0 && (
+                            <span className="mt-0.5 text-[10px] text-emerald-300">
+                              +{bonusJets.map((j) => j.code).join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex items-center gap-3">
+                        <div className="flex-1">
+                          <div className="mb-1 flex justify-between font-racing text-[10px] text-[#cfe2d5]/65">
+                            <span>
+                              {current} / {m.target}
+                            </span>
+                            <span>{pct}%</span>
+                          </div>
+                          <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: claimed ? '#34d399' : ready ? '#fbbf24' : '#38bdf8',
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        {claimed ? (
+                          <div className="flex h-9 items-center gap-1 rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 shrink-0">
+                            <Check className="h-3.5 w-3.5" />
+                            <span>{t.filterDone}</span>
+                          </div>
+                        ) : ready ? (
+                          <button
+                            type="button"
+                            onClick={() => onClaimMission(m.id)}
+                            className="h-9 rounded-xl bg-amber-400 px-4 text-xs font-bold text-[#140d02] hover:bg-amber-300 cursor-pointer shrink-0"
+                          >
+                            {t.claim}
+                          </button>
+                        ) : (
+                          <div className="flex h-9 items-center rounded-xl bg-white/6 px-3 text-xs text-[#cfe2d5]/45 shrink-0">
+                            {t.inProgress}
+                          </div>
                         )}
                       </div>
                     </div>
+                  );
+                })}
+              </div>
 
-                    <div className="mt-3 flex items-center gap-3">
-                      <div className="flex-1">
-                        <div className="mb-1 flex justify-between font-racing text-[10px] text-[#cfe2d5]/65">
-                          <span>
-                            {current} / {m.target}
-                          </span>
-                          <span>{pct}%</span>
-                        </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${pct}%`,
-                              backgroundColor: claimed ? '#34d399' : ready ? '#fbbf24' : '#38bdf8',
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      {claimed ? (
-                        <div className="flex h-9 items-center gap-1 rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 shrink-0">
-                          <Check className="h-3.5 w-3.5" />
-                          <span>Done</span>
-                        </div>
-                      ) : ready ? (
-                        <button
-                          type="button"
-                          onClick={() => onClaimMission(m.id)}
-                          className="h-9 rounded-xl bg-amber-400 px-4 text-xs font-bold text-[#140d02] hover:bg-amber-300 cursor-pointer shrink-0"
-                        >
-                          Claim
-                        </button>
-                      ) : (
-                        <div className="flex h-9 items-center rounded-xl bg-white/6 px-3 text-xs text-[#cfe2d5]/45 shrink-0">
-                          In Progress
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {indexedMissions.length > visibleMissions.length && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMissionLimit((c) => c + 36)}
+                    className="h-10 rounded-xl border border-white/14 bg-white/[0.05] px-6 text-xs font-semibold text-[#f4f8f3] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
+                  >
+                    {t.showMore} ({visibleMissions.length} / {indexedMissions.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -558,12 +672,12 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-4">
                 <div>
                   <div className="text-sm font-bold text-[#f6faf7]">
-                    7-Day Login Rewards
+                    {t.dailyRewardsTitle}
                   </div>
                   <div className="mt-0.5 text-xs text-[#cfe2d5]/75">
                     {claimableDaily
-                      ? `Day ${nextDailyDay} reward is ready to claim`
-                      : 'Come back tomorrow for the next reward'}
+                      ? `${t.dayWord} ${nextDailyDay} · ${t.dailyReady}`
+                      : t.dailyTomorrow}
                   </div>
                 </div>
                 {claimableDaily && (
@@ -572,7 +686,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     onClick={onClaimDaily}
                     className="h-10 rounded-xl bg-emerald-400 px-5 text-xs font-bold text-[#05140d] hover:bg-emerald-300 cursor-pointer"
                   >
-                    Claim Day {nextDailyDay}
+                    {t.claimDay} {nextDailyDay}
                   </button>
                 )}
               </div>
@@ -597,7 +711,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       }`}
                     >
                       <div className="font-racing text-[11px] font-bold text-[#cfe2d5]/75">
-                        {dr.label}
+                        {t.dayWord} {dr.day}
                       </div>
                       {previewJet && (
                         <div className="my-1 scale-90">
@@ -605,7 +719,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         </div>
                       )}
                       <div className="font-racing text-xs font-bold text-amber-300">
-                        +{dr.coins} Coins
+                        +{dr.coins} {t.coinsWord}
                       </div>
                       <div className="mt-0.5 text-[10px] text-emerald-300/90">
                         {jets.map((j) => j.code).slice(0, 2).join(' · ')}
@@ -617,16 +731,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             onClick={onClaimDaily}
                             className="h-8 w-full rounded-lg bg-amber-400 text-[11px] font-bold text-[#140e02] hover:bg-amber-300 cursor-pointer"
                           >
-                            Claim
+                            {t.claim}
                           </button>
                         ) : isClaimed ? (
                           <div className="flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/18 text-[11px] font-semibold text-emerald-300">
                             <Check className="h-3 w-3" />
-                            <span>Done</span>
+                            <span>{t.filterDone}</span>
                           </div>
                         ) : (
                           <div className="flex h-8 items-center justify-center rounded-lg bg-white/5 text-[11px] text-[#cfe2d5]/40">
-                            Locked
+                            {t.locked}
                           </div>
                         )}
                       </div>
@@ -646,7 +760,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 <PlayCircle className="h-6 w-6" />
               </div>
               <h3 className="mt-3 font-display text-lg font-bold text-white">
-                Sponsor Reward Clip
+                {t.sponsorClip}
               </h3>
               <p className="mt-1 text-xs text-[#cfe2d5]/70">{adActive.label}</p>
               <div className="mt-4 font-racing text-3xl font-bold text-sky-300">
@@ -663,7 +777,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 onClick={() => setAdActive(null)}
                 className="mt-5 h-9 rounded-xl border border-white/12 px-4 text-xs text-[#cfe2d5]/70 hover:bg-white/8 cursor-pointer"
               >
-                Cancel
+                {t.cancel}
               </button>
             </div>
           </div>

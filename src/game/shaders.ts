@@ -773,7 +773,8 @@ export function createAtmosphereSkyMaterial(
   ultraBoost = false
 ): THREE.ShaderMaterial {
   const sunDir = new THREE.Vector3(...biome.sunPos).normalize();
-  const isNight = biome.id === 'dewy_dusk' || biome.id === 'cyber_neon';
+  const isNight =
+    biome.id === 'dewy_dusk' || biome.id === 'cyber_neon' || biome.id === 'void_nebula';
   return new THREE.ShaderMaterial({
     uniforms: {
       uSunDir: { value: sunDir },
@@ -857,14 +858,17 @@ export function createAtmosphereSkyMaterial(
         float horizonMist = pow(1.0 - up, 8.5) * 0.22;
         sky += uSunColor * (mieWide + mieTight + sunDisc + horizonGlow) + uHorizonColor * horizonMist;
 
-        // Crisp twinkling stars for Neon Twilight
-        if (uNightStars > 0.5 && dir.y > 0.06) {
-          vec2 suv = floor(dir.xz / max(0.18, dir.y) * 140.0);
+        // Crisp twinkling stars & aurora ribbons for night / cosmic biomes
+        if (uNightStars > 0.5 && dir.y > 0.05) {
+          vec2 suv = floor(dir.xz / max(0.18, dir.y) * 145.0);
           float star = hash(suv);
-          if (star > 0.9945) {
+          if (star > 0.9935) {
             float twinkle = 0.65 + 0.35 * sin(uTime * 3.4 + star * 900.0);
-            sky += vec3(0.86, 0.94, 1.0) * twinkle * smoothstep(0.06, 0.32, dir.y) * 1.35;
+            sky += vec3(0.86, 0.96, 1.0) * twinkle * smoothstep(0.05, 0.32, dir.y) * 1.45;
           }
+          float auroraBand = sin(dir.x * 5.2 + uTime * 0.25 + sin(dir.z * 3.8) * 1.2) * 0.5 + 0.5;
+          float auroraMask = smoothstep(0.12, 0.45, dir.y) * (1.0 - smoothstep(0.45, 0.85, dir.y));
+          sky += mix(uSunColor, uHorizonColor, 0.5) * pow(auroraBand, 3.0) * auroraMask * 0.22;
         }
 
         // Bright sunlit coastal ocean bounce below horizon so aircraft bellies stay crisp & light
@@ -1143,13 +1147,15 @@ export const MotionBlurGradeShader = {
       col = clamp(col, 0.0, 1.0);
       col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
 
-      // Vibrance-aware saturation protection so bright sky/highlights stay clean
+      // Vibrance-aware highlight protection + modern micro-bloom sheen
       float gradedLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      float satBoost = mix(uSaturation, 1.0 + (uSaturation - 1.0) * 0.42, smoothstep(0.72, 1.0, gradedLuma));
+      float satBoost = mix(uSaturation, 1.0 + (uSaturation - 1.0) * 0.46, smoothstep(0.72, 1.0, gradedLuma));
       col = mix(vec3(gradedLuma), col, satBoost);
+      float highlightGlow = smoothstep(0.76, 1.0, gradedLuma);
+      col += col * highlightGlow * 0.055;
 
       // Subtle film grain (reduces sky gradient banding)
-      float grain = (rand(vUv + fract(uTime)) - 0.5) * 0.012;
+      float grain = (rand(vUv + fract(uTime)) - 0.5) * 0.011;
       col += grain;
 
       // Optical lens vignette + hazard/crash crimson pulse
