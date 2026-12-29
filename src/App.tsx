@@ -1,0 +1,807 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Home, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { EngineProgressEvent, VerdantGameEngine } from './game/engine';
+import {
+  BIOME_SPECS,
+  BiomeId,
+  GameSettings,
+  HudSnapshot,
+  RaceSummary,
+  TrackId,
+  loadSettings,
+  saveSettings,
+} from './game/types';
+import {
+  DAILY_REWARDS,
+  MISSIONS,
+  PlayerProgress,
+  canClaimDailyToday,
+  getJetSpec,
+  getJetsByDailyDay,
+  getJetsByMission,
+  getMissionValue,
+  getNextDailyDay,
+  getTodayKey,
+  loadProgress,
+  normalizeTodayStats,
+  saveProgress,
+} from './game/progression';
+import { MultiplayerClient, PartyRoomState } from './game/multiplayerClient';
+import { HudOverlay } from './components/HudOverlay';
+import { SettingsDrawer, SettingsTab } from './components/SettingsDrawer';
+import { ShopModal } from './components/ShopModal';
+import { TitleOverlay } from './components/TitleOverlay';
+import { ResultsOverlay } from './components/ResultsOverlay';
+import { PartyModal } from './components/PartyModal';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  countdownValue: 3,
+  position: 1,
+  totalRacers: 4,
+  lap: 1,
+  totalLaps: 2,
+  ringIndex: 1,
+  totalRings: 12,
+  elapsedMs: 0,
+  currentLapMs: 0,
+  bestLapMs: null,
+  lastLapMs: null,
+  speed: 0,
+  maxSpeed: 68,
+  altitude: 14,
+  boostCharge: 85,
+  isBoosting: false,
+  boostCooldownSec: 0,
+  boostCooldownMaxSec: 4.0,
+  coinsEarnedRun: 0,
+  fps: 60,
+  isSkimmingWater: false,
+  lowAltitudeWarning: false,
+  mountainWarning: false,
+  boundaryWarning: false,
+  gForce: 1.0,
+  crashReason: null,
+  wrongWay: false,
+  dewdropsCollected: 0,
+  eventBanner: null,
+  eventTone: 'gold',
+  minimapPath: [],
+  minimapDots: [],
+  minimapStart: { x: 0.5, y: 0.5, angle: 0 },
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<VerdantGameEngine | null>(null);
+
+  const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
+  const progressRef = useRef<PlayerProgress>(progress);
+  progressRef.current = progress;
+
+  const [settings, setSettings] = useState<GameSettings>(() => {
+    const loaded = loadSettings();
+    const prog = loadProgress();
+    return { ...loaded, selectedJetId: prog.selectedJetId };
+  });
+  const settingsRef = useRef<GameSettings>(settings);
+  settingsRef.current = settings;
+
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const phaseRef = useRef<HudSnapshot['phase']>(hud.phase);
+  phaseRef.current = hud.phase;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('graphics');
+  const [shopOpen, setShopOpen] = useState(false);
+  const [partyOpen, setPartyOpen] = useState(false);
+  const [partyClientId, setPartyClientId] = useState<string | null>(null);
+  const [partyRoom, setPartyRoom] = useState<PartyRoomState | null>(null);
+  const partyRoomRef = useRef<PartyRoomState | null>(null);
+  partyRoomRef.current = partyRoom;
+  const [partyError, setPartyError] = useState<string | null>(null);
+  const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const [summary, setSummary] = useState<RaceSummary | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+
+  const updateProgress = useCallback((updater: (prev: PlayerProgress) => PlayerProgress) => {
+    setProgress((prev) => {
+      const normalized = normalizeTodayStats(prev);
+      const next = updater(normalized);
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleEngineProgress = useCallback(
+    (ev: EngineProgressEvent) => {
+      updateProgress((prev) => {
+        const s = { ...prev.stats };
+        let coins = prev.coins;
+        if (ev.type === 'start') {
+          s.racesPlayedToday += 1;
+        } else if (ev.type === 'ring') {
+          const gain = ev.coins ?? 15;
+          coins += gain;
+          s.totalCoinsEarned += gain;
+          s.ringsPassed += 1;
+        } else if (ev.type === 'orb') {
+          const gain = ev.coins ?? 5;
+          coins += gain;
+          s.totalCoinsEarned += gain;
+        } else if (ev.type === 'crash') {
+          s.deaths += 1;
+        } else if (ev.type === 'speed' && ev.maxSpeedKmh) {
+          if (ev.maxSpeedKmh > s.maxSpeedKmh) s.maxSpeedKmh = ev.maxSpeedKmh;
+        } else if (ev.type === 'finish') {
+          const gain = ev.coins ?? 100;
+          coins += gain;
+          s.totalCoinsEarned += gain;
+          s.finishes += 1;
+          if (ev.won) s.wins += 1;
+          if (ev.won && ev.zeroCrash) s.zeroCrashWins += 1;
+        }
+        return { ...prev, coins, stats: s };
+      });
+    },
+    [updateProgress]
+  );
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    let engine: VerdantGameEngine | null = null;
+    try {
+      engine = new VerdantGameEngine(
+        container,
+        settingsRef.current,
+        (snapshot) => {
+          setHud(snapshot);
+        },
+        (raceSummary) => {
+          setSummary(raceSummary);
+        },
+        handleEngineProgress
+      );
+      engineRef.current = engine;
+    } catch (err) {
+      setWebglError(err instanceof Error ? err.message : 'Unable to initialize 3D WebGL view.');
+    }
+
+    return () => {
+      engine?.dispose();
+      engineRef.current = null;
+    };
+  }, [handleEngineProgress]);
+
+  useEffect(() => {
+    const mp = new MultiplayerClient({
+      onWelcome: (id) => {
+        setPartyClientId(id);
+      },
+      onRoomState: (room) => {
+        setPartyRoom(room);
+        setPartyError(null);
+        const id = mp.getClientId();
+        const inLobby = phaseRef.current === 'title';
+        if (!inLobby) return;
+        if (room && id) {
+          engineRef.current?.setMultiplayerParty({ localId: id, members: room.members });
+          const nextTrack = room.settings.track as TrackId;
+          const nextBiome = room.settings.biome as BiomeId;
+          const nextLaps = room.settings.laps;
+          if (
+            settingsRef.current.track !== nextTrack ||
+            settingsRef.current.biome !== nextBiome ||
+            settingsRef.current.laps !== nextLaps
+          ) {
+            const synced: GameSettings = {
+              ...settingsRef.current,
+              track: nextTrack,
+              biome: nextBiome,
+              laps: nextLaps,
+            };
+            setSettings(synced);
+            saveSettings(synced);
+            engineRef.current?.applySettings(synced, true);
+          }
+        } else {
+          engineRef.current?.setMultiplayerParty(null);
+        }
+      },
+      onRaceStart: (room) => {
+        const id = mp.getClientId();
+        if (!id) return;
+        const synced: GameSettings = {
+          ...settingsRef.current,
+          track: room.settings.track as TrackId,
+          biome: room.settings.biome as BiomeId,
+          laps: room.settings.laps,
+        };
+        setSettings(synced);
+        saveSettings(synced);
+        engineRef.current?.applySettings(synced, true);
+        engineRef.current?.setMultiplayerParty({ localId: id, members: room.members });
+        setSummary(null);
+        setSettingsOpen(false);
+        setShopOpen(false);
+        setPartyOpen(false);
+        engineRef.current?.startRace();
+      },
+      onTelemetry: (peers) => {
+        engineRef.current?.applyRemoteTelemetry(peers);
+      },
+      onError: (msg) => {
+        setPartyError(msg);
+      },
+    });
+    mpClientRef.current = mp;
+    mp.connect();
+    return () => {
+      mp.dispose();
+      mpClientRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!partyRoom) return;
+    if (
+      hud.phase !== 'countdown' &&
+      hud.phase !== 'racing' &&
+      hud.phase !== 'crashed' &&
+      hud.phase !== 'finished'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const telemetry = engineRef.current?.getLocalTelemetry();
+      if (telemetry) {
+        mpClientRef.current?.sendTelemetry(telemetry);
+      }
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [partyRoom, hud.phase]);
+
+  const handleSettingsChange = useCallback((next: GameSettings) => {
+    setSettings(next);
+    saveSettings(next);
+    engineRef.current?.applySettings(next, true);
+    mpClientRef.current?.updateProfile(next.playerName, next.selectedJetId);
+  }, []);
+
+  const handleChangePlayerName = useCallback((rawName: string) => {
+    const clean = rawName.slice(0, 14);
+    const next = { ...settingsRef.current, playerName: clean };
+    setSettings(next);
+    saveSettings(next);
+    engineRef.current?.applySettings(next, true);
+    mpClientRef.current?.updateProfile(clean || 'ACE-01', next.selectedJetId);
+  }, []);
+
+  const handleSelectJet = useCallback(
+    (jetId: string) => {
+      updateProgress((prev) => {
+        if (!prev.unlockedJetIds.includes(jetId)) return prev;
+        return { ...prev, selectedJetId: jetId };
+      });
+      const next = { ...settingsRef.current, selectedJetId: jetId };
+      setSettings(next);
+      saveSettings(next);
+      engineRef.current?.applySettings(next, true);
+      mpClientRef.current?.updateProfile(next.playerName, jetId);
+    },
+    [updateProgress]
+  );
+
+  const handleBuyJet = useCallback(
+    (jetId: string) => {
+      const jet = getJetSpec(jetId);
+      const price = jet.priceCoins ?? 0;
+      if (progressRef.current.unlockedJetIds.includes(jetId)) {
+        handleSelectJet(jetId);
+        return;
+      }
+      if (progressRef.current.coins < price) return;
+      updateProgress((prev) => {
+        if (prev.unlockedJetIds.includes(jetId) || prev.coins < price) return prev;
+        return {
+          ...prev,
+          coins: prev.coins - price,
+          selectedJetId: jetId,
+          unlockedJetIds: [...prev.unlockedJetIds, jetId],
+        };
+      });
+      const next = { ...settingsRef.current, selectedJetId: jetId };
+      setSettings(next);
+      saveSettings(next);
+      engineRef.current?.applySettings(next, true);
+      mpClientRef.current?.updateProfile(next.playerName, jetId);
+    },
+    [handleSelectJet, updateProgress]
+  );
+
+  const handleWatchAdForCoins = useCallback(() => {
+    updateProgress((prev) => ({
+      ...prev,
+      coins: prev.coins + 120,
+      stats: {
+        ...prev.stats,
+        totalCoinsEarned: prev.stats.totalCoinsEarned + 120,
+        totalAdsWatched: prev.stats.totalAdsWatched + 1,
+      },
+    }));
+  }, [updateProgress]);
+
+  const handleWatchAdForJet = useCallback(
+    (jetId: string) => {
+      const jet = getJetSpec(jetId);
+      const required = jet.adsRequired ?? 1;
+      let unlockedNow = false;
+      updateProgress((prev) => {
+        const nextCount = (prev.adProgress[jetId] ?? 0) + 1;
+        const already = prev.unlockedJetIds.includes(jetId);
+        const nowUnlocked = already || nextCount >= required;
+        if (!already && nowUnlocked) unlockedNow = true;
+        return {
+          ...prev,
+          selectedJetId: nowUnlocked && !already ? jetId : prev.selectedJetId,
+          unlockedJetIds: nowUnlocked && !already ? [...prev.unlockedJetIds, jetId] : prev.unlockedJetIds,
+          adProgress: { ...prev.adProgress, [jetId]: nextCount },
+          stats: {
+            ...prev.stats,
+            totalAdsWatched: prev.stats.totalAdsWatched + 1,
+          },
+        };
+      });
+      if (unlockedNow) {
+        const next = { ...settingsRef.current, selectedJetId: jetId };
+        setSettings(next);
+        saveSettings(next);
+        engineRef.current?.applySettings(next, true);
+      }
+    },
+    [updateProgress]
+  );
+
+  const handleClaimMission = useCallback(
+    (missionId: string) => {
+      const m = MISSIONS.find((x) => x.id === missionId);
+      if (!m) return;
+      updateProgress((prev) => {
+        if (prev.claimedMissions.includes(missionId)) return prev;
+        if (getMissionValue(prev.stats, m.metric) < m.target) return prev;
+        const bonusJetIds = getJetsByMission(missionId).map((j) => j.id);
+        return {
+          ...prev,
+          coins: prev.coins + m.rewardCoins,
+          claimedMissions: [...prev.claimedMissions, missionId],
+          unlockedJetIds: Array.from(new Set([...prev.unlockedJetIds, ...bonusJetIds])),
+          stats: {
+            ...prev.stats,
+            totalCoinsEarned: prev.stats.totalCoinsEarned + m.rewardCoins,
+          },
+        };
+      });
+    },
+    [updateProgress]
+  );
+
+  const handleClaimDaily = useCallback(() => {
+    updateProgress((prev) => {
+      if (!canClaimDailyToday(prev)) return prev;
+      const day = getNextDailyDay(prev);
+      const reward = DAILY_REWARDS.find((d) => d.day === day) ?? DAILY_REWARDS[0];
+      const jetIds = getJetsByDailyDay(day).map((j) => j.id);
+      return {
+        ...prev,
+        coins: prev.coins + reward.coins,
+        dailyStreakDay: day,
+        lastDailyClaimDate: getTodayKey(),
+        unlockedJetIds: Array.from(new Set([...prev.unlockedJetIds, ...jetIds])),
+        stats: {
+          ...prev.stats,
+          totalCoinsEarned: prev.stats.totalCoinsEarned + reward.coins,
+        },
+      };
+    });
+  }, [updateProgress]);
+
+  const handleStartRace = useCallback(() => {
+    setSummary(null);
+    setSettingsOpen(false);
+    setShopOpen(false);
+    engineRef.current?.startRace();
+  }, []);
+
+  const handlePause = useCallback(() => {
+    engineRef.current?.pause();
+  }, []);
+
+  const handleResume = useCallback(() => {
+    setSettingsOpen(false);
+    engineRef.current?.resume();
+  }, []);
+
+  const handleRespawn = useCallback(() => {
+    setSettingsOpen(false);
+    engineRef.current?.respawnAfterCrash();
+  }, []);
+
+  const handleMainMenu = useCallback(() => {
+    setSummary(null);
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setPartyOpen(false);
+    const room = partyRoomRef.current;
+    const id = mpClientRef.current?.getClientId();
+    if (room && id) {
+      const nextTrack = room.settings.track as TrackId;
+      const nextBiome = room.settings.biome as BiomeId;
+      const nextLaps = room.settings.laps;
+      if (
+        settingsRef.current.track !== nextTrack ||
+        settingsRef.current.biome !== nextBiome ||
+        settingsRef.current.laps !== nextLaps
+      ) {
+        const synced: GameSettings = {
+          ...settingsRef.current,
+          track: nextTrack,
+          biome: nextBiome,
+          laps: nextLaps,
+        };
+        setSettings(synced);
+        saveSettings(synced);
+        engineRef.current?.applySettings(synced, true);
+      }
+      engineRef.current?.setMultiplayerParty({ localId: id, members: room.members });
+    } else {
+      engineRef.current?.setMultiplayerParty(null);
+    }
+    engineRef.current?.returnToTitle();
+  }, []);
+
+  const handleRestartOrPartyRace = useCallback(() => {
+    const room = partyRoomRef.current;
+    const id = mpClientRef.current?.getClientId();
+    if (room) {
+      if (id && room.hostId === id) {
+        mpClientRef.current?.startPartyRace();
+      } else {
+        handleMainMenu();
+        setPartyOpen(true);
+      }
+      return;
+    }
+    handleStartRace();
+  }, [handleMainMenu, handleStartRace]);
+
+  const handleCycleCamera = useCallback(() => {
+    const nextMode = engineRef.current?.cycleCamera();
+    if (!nextMode) return;
+    const next = { ...settingsRef.current, cameraMode: nextMode };
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const next = { ...settingsRef.current, soundEnabled: !settingsRef.current.soundEnabled };
+    handleSettingsChange(next);
+  }, [handleSettingsChange]);
+
+  const handleToggleHudLock = useCallback(() => {
+    const next = { ...settingsRef.current, hudLocked: !settingsRef.current.hudLocked };
+    setSettings(next);
+    saveSettings(next);
+    engineRef.current?.applySettings(next, false);
+  }, []);
+
+  const handleJoystickMove = useCallback((x: number, y: number) => {
+    engineRef.current?.setJoystick(x, y);
+  }, []);
+
+  const handleBoostButton = useCallback((active: boolean) => {
+    engineRef.current?.setTouchBoost(active);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      const isInputFocused =
+        !!target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      const code = e.code;
+      if (isInputFocused && code !== 'Escape') return;
+      if (code === 'Escape' || code === 'KeyP') {
+        if (partyOpen) {
+          setPartyOpen(false);
+          return;
+        }
+        if (shopOpen) {
+          setShopOpen(false);
+          return;
+        }
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
+        if (hud.phase === 'racing' || hud.phase === 'countdown') {
+          handlePause();
+        } else if (hud.phase === 'paused') {
+          handleResume();
+        }
+      } else if (code === 'KeyC' && (hud.phase === 'racing' || hud.phase === 'countdown')) {
+        handleCycleCamera();
+      } else if (code === 'KeyM') {
+        handleToggleMute();
+      } else if (code === 'KeyH' && (hud.phase === 'racing' || hud.phase === 'countdown')) {
+        handleToggleHudLock();
+      } else if (code === 'KeyR' && hud.phase === 'crashed' && hud.crashReason !== 'boundary') {
+        handleRespawn();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    hud.phase,
+    hud.crashReason,
+    settingsOpen,
+    shopOpen,
+    partyOpen,
+    handlePause,
+    handleResume,
+    handleRespawn,
+    handleCycleCamera,
+    handleToggleMute,
+    handleToggleHudLock,
+  ]);
+
+  const inActiveHud =
+    hud.phase === 'countdown' ||
+    hud.phase === 'racing' ||
+    hud.phase === 'paused' ||
+    hud.phase === 'crashed';
+
+  return (
+    <main className="relative h-full w-full overflow-hidden bg-[#0b1410]">
+      <div ref={mountRef} className="absolute inset-0 h-full w-full" />
+
+      {webglError && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#0d1914] p-6 text-center">
+          <h1 className="font-display text-2xl font-bold text-[#f4f8f3]">Verdant GP</h1>
+          <p className="mt-2 max-w-md text-sm text-[#c8ded0]/75">{webglError}</p>
+        </div>
+      )}
+
+      {!webglError && hud.phase === 'title' && !settingsOpen && !shopOpen && !partyOpen && (
+        <TitleOverlay
+          settings={settings}
+          progress={progress}
+          partyRoom={partyRoom}
+          onStart={handleStartRace}
+          onOpenSettings={() => {
+            setSettingsTab('graphics');
+            setSettingsOpen(true);
+          }}
+          onOpenWorldModes={() => {
+            setSettingsTab('course');
+            setSettingsOpen(true);
+          }}
+          onOpenShop={() => setShopOpen(true)}
+          onOpenParty={() => {
+            setPartyError(null);
+            setPartyOpen(true);
+          }}
+          onChangePlayerName={handleChangePlayerName}
+        />
+      )}
+
+      {!webglError && inActiveHud && (
+        <HudOverlay
+          hud={hud}
+          settings={settings}
+          onPause={handlePause}
+          onOpenSettings={() => {
+            if (hud.phase === 'racing' || hud.phase === 'countdown') handlePause();
+            setSettingsTab('graphics');
+            setSettingsOpen(true);
+          }}
+          onCycleCamera={handleCycleCamera}
+          onToggleMute={handleToggleMute}
+          onToggleHudLock={handleToggleHudLock}
+          onJoystickMove={handleJoystickMove}
+          onBoostButton={handleBoostButton}
+        />
+      )}
+
+      {!webglError && hud.phase === 'paused' && !settingsOpen && (
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/52 p-4">
+          <div className="w-full max-w-[330px] rounded-2xl border border-white/14 bg-[#070d11]/95 p-6 text-center shadow-2xl shadow-black/75">
+            <h2 className="font-display text-2xl font-bold text-[#f4f8f3]">Paused</h2>
+            <div className="mt-5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleResume}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-bold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Resume</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
+              >
+                <SlidersHorizontal className="h-4 w-4 text-emerald-300" />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRestartOrPartyRace}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/10 text-sm font-medium text-[#dcece2]/85 transition-colors hover:bg-white/10 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Restart</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleMainMenu}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#c8ded0]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
+              >
+                <Home className="h-4 w-4" />
+                <span>Main Menu</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!webglError && hud.phase === 'crashed' && !settingsOpen && (
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/52 p-4">
+          <div className="w-full max-w-[340px] rounded-2xl border border-rose-400/26 bg-[#070b0f]/94 p-6 text-center shadow-2xl shadow-black/75">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-rose-300">
+              {hud.crashReason === 'boundary'
+                ? 'Left flight zone'
+                : hud.crashReason === 'mountain'
+                ? BIOME_SPECS[settings.biome].mountainLabel
+                : BIOME_SPECS[settings.biome].hazardLabel}
+            </h2>
+            <p className="mt-1.5 text-xs text-[#d6e2ea]/72">
+              {hud.crashReason === 'boundary'
+                ? 'Returning to main menu'
+                : hud.crashReason === 'mountain'
+                ? BIOME_SPECS[settings.biome].mountainSub
+                : BIOME_SPECS[settings.biome].hazardSub}
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              {hud.crashReason === 'boundary' ? (
+                <button
+                  type="button"
+                  onClick={handleMainMenu}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
+                >
+                  <Home className="h-4 w-4" />
+                  <span>Main Menu</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRespawn}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Respawn (R)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestartOrPartyRace}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Restart</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleMainMenu}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#c8ded0]/70 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
+                  >
+                    <Home className="h-4 w-4" />
+                    <span>Main Menu</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!webglError && hud.phase === 'finished' && summary && !settingsOpen && !shopOpen && (
+        <ResultsOverlay
+          summary={summary}
+          onRaceAgain={handleRestartOrPartyRace}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onMainMenu={handleMainMenu}
+          isMultiplayerParty={!!partyRoom}
+          isPartyHost={!!partyRoom && partyRoom.hostId === partyClientId}
+          onOpenParty={() => {
+            handleMainMenu();
+            setPartyOpen(true);
+          }}
+        />
+      )}
+
+      {shopOpen && (
+        <ShopModal
+          progress={progress}
+          onClose={() => setShopOpen(false)}
+          onSelectJet={handleSelectJet}
+          onBuyJet={handleBuyJet}
+          onWatchAdForJet={handleWatchAdForJet}
+          onWatchAdForCoins={handleWatchAdForCoins}
+          onClaimMission={handleClaimMission}
+          onClaimDaily={handleClaimDaily}
+        />
+      )}
+
+      {partyOpen && (
+        <PartyModal
+          playerName={settings.playerName}
+          selectedJetId={progress.selectedJetId}
+          settings={settings}
+          clientId={partyClientId}
+          room={partyRoom}
+          error={partyError}
+          onClose={() => setPartyOpen(false)}
+          onChangeName={handleChangePlayerName}
+          onCreateParty={() => {
+            setPartyError(null);
+            mpClientRef.current?.createParty(
+              settingsRef.current.playerName,
+              progressRef.current.selectedJetId,
+              {
+                track: settingsRef.current.track,
+                biome: settingsRef.current.biome,
+                laps: settingsRef.current.laps,
+              }
+            );
+          }}
+          onJoinParty={(code) => {
+            setPartyError(null);
+            mpClientRef.current?.joinParty(
+              code,
+              settingsRef.current.playerName,
+              progressRef.current.selectedJetId
+            );
+          }}
+          onLeaveParty={() => {
+            setPartyError(null);
+            mpClientRef.current?.leaveParty();
+          }}
+          onUpdateRoomSettings={(next) => {
+            mpClientRef.current?.updateRoomSettings(next);
+          }}
+          onStartPartyRace={() => {
+            mpClientRef.current?.startPartyRace();
+          }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsDrawer
+          settings={settings}
+          onChange={handleSettingsChange}
+          onClose={() => setSettingsOpen(false)}
+          inRace={hud.phase === 'paused'}
+          onRestartRace={handleRestartOrPartyRace}
+          initialTab={settingsTab}
+        />
+      )}
+    </main>
+  );
+}

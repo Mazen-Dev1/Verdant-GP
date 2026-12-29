@@ -1,0 +1,6 @@
+{
+  "name": "Verdant GP",
+  "description": "A 3D botanical plant racing game featuring custom tracks, five handcrafted plant racers, dynamic biomes, and a crisp motorsport HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
