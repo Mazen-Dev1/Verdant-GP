@@ -78,6 +78,7 @@ export type ShadowQualityId = 'off' | 'soft' | 'high';
 export type WaterQualityId = 'standard' | 'ultra';
 export type ResolutionScaleId = 0.65 | 0.75 | 1 | 'native';
 export type ControlModeId = 'joystick' | 'slide' | 'keyboard';
+export type OrientationModeId = 'auto' | 'landscape' | 'portrait';
 export type CrashReason = 'water' | 'lava' | 'acid' | 'ice' | 'cyber' | 'mountain' | 'boundary' | null;
 export type GamePhase = 'title' | 'countdown' | 'racing' | 'paused' | 'crashed' | 'finished';
 
@@ -189,6 +190,8 @@ export interface GameSettings {
   soundVolume: number; // 0..1
   speedUnit: 'kmh' | 'mph';
   fovDynamic: boolean;
+  autoFullscreen: boolean;
+  orientationMode: OrientationModeId;
 }
 
 export interface MinimapDot {
@@ -1233,6 +1236,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   soundVolume: 0.6,
   speedUnit: 'kmh',
   fovDynamic: true,
+  autoFullscreen: false,
+  orientationMode: 'auto',
 };
 
 const SETTINGS_KEY = 'verdant_gp_flight_settings_v2';
@@ -1281,6 +1286,11 @@ export function loadSettings(): GameSettings {
       controlMode,
       showJoystick: controlMode === 'joystick',
       autopilot: Boolean(parsed.autopilot),
+      autoFullscreen: Boolean(parsed.autoFullscreen),
+      orientationMode:
+        parsed.orientationMode === 'landscape' || parsed.orientationMode === 'portrait'
+          ? parsed.orientationMode
+          : 'auto',
       polyMode,
       resolutionScale,
       playerName:

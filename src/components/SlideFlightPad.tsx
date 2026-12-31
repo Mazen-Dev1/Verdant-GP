@@ -126,7 +126,7 @@ export const SlideFlightPad: React.FC<SlideFlightPadProps> = ({
     }
   }, [isCoolingDown, onBoost]);
 
-  const btnSize = compact ? 60 : 70;
+  const btnSize = compact ? 52 : 66;
   const ringRadius = btnSize / 2 - 3;
   const circumference = 2 * Math.PI * ringRadius;
   const cooldownFrac =
@@ -149,7 +149,7 @@ export const SlideFlightPad: React.FC<SlideFlightPadProps> = ({
       />
 
       {/* Bottom-left Dedicated Boost Ring */}
-      <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex items-end gap-3 sm:bottom-5 sm:left-5">
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-end gap-2.5 sm:bottom-5 sm:left-5">
         <button
           type="button"
           disabled={isCoolingDown}
@@ -179,7 +179,7 @@ export const SlideFlightPad: React.FC<SlideFlightPadProps> = ({
             boostPointerIdRef.current = null;
             onBoost(false);
           }}
-          aria-label="Boost thruster"
+          aria-label={boostLabel}
           style={{ width: btnSize, height: btnSize }}
           className={`pointer-events-auto relative flex flex-col items-center justify-center gap-0.5 rounded-full border shadow-2xl shadow-black/55 transition-transform active:scale-95 touch-none ${
             isBoosting
@@ -215,18 +215,18 @@ export const SlideFlightPad: React.FC<SlideFlightPadProps> = ({
 
           {isCoolingDown ? (
             <>
-              <span className="font-racing text-sm font-bold leading-none text-amber-200">
+              <span className="font-racing text-xs sm:text-sm font-bold leading-none text-amber-200">
                 {boostCooldownSec.toFixed(1)}s
               </span>
               <span className="font-racing text-[8px] uppercase tracking-wider text-amber-200/70">
-                Wait
+                {waitLabel}
               </span>
             </>
           ) : (
             <>
-              <Zap className="h-5 w-5" />
+              <Zap className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
               <span className="font-racing text-[9px] font-semibold">
-                {isBoosting ? 'ON' : 'Boost'}
+                {isBoosting ? onLabel : boostLabel}
               </span>
             </>
           )}
@@ -234,7 +234,7 @@ export const SlideFlightPad: React.FC<SlideFlightPadProps> = ({
 
         {showHint && (
           <div className="mb-1.5 hidden sm:block text-[11px] font-medium text-[#d8ece2]/65 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
-            Slide anywhere to steer
+            {hintLabel}
           </div>
         )}
       </div>

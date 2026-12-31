@@ -307,16 +307,20 @@ export function buildTrack(trackId: TrackId, biome: BiomeSpec): BuiltTrack {
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
 
-  // Shared checkpoint geometry
+  // Shared checkpoint PBR materials with crisp roughness/metalness contrast
   const pylonMat = new THREE.MeshStandardMaterial({
     color: biome.treeTrunk,
-    roughness: 0.72,
-    metalness: 0.25,
+    roughness: 0.78,
+    metalness: 0.18,
+    envMapIntensity: 0.28,
   });
-  const buoyMat = new THREE.MeshStandardMaterial({
+  const buoyMat = new THREE.MeshPhysicalMaterial({
     color: 0xf4f7f2,
-    roughness: 0.45,
-    metalness: 0.15,
+    roughness: 0.26,
+    metalness: 0.12,
+    clearcoat: 0.68,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 0.48,
   });
   materials.push(pylonMat, buoyMat);
 
@@ -348,10 +352,10 @@ export function buildTrack(trackId: TrackId, biome: BiomeSpec): BuiltTrack {
     const ringMat = new THREE.MeshStandardMaterial({
       color: isStart ? 0xf2f6f0 : isBoost ? 0xeab308 : 0x2b9fd6,
       emissive: isStart ? 0x249c70 : isBoost ? 0xb47309 : 0x0b6c9e,
-      emissiveIntensity: isStart ? 0.34 : isBoost ? 0.42 : 0.18,
-      roughness: 0.78,
-      metalness: 0.08,
-      envMapIntensity: 0.12,
+      emissiveIntensity: isStart ? 0.38 : isBoost ? 0.46 : 0.20,
+      roughness: 0.32,
+      metalness: 0.64,
+      envMapIntensity: 0.62,
     });
     const ringMesh = new THREE.Mesh(isStart ? startTorusGeo : baseTorusGeo, ringMat);
     rGroup.add(ringMesh);
@@ -519,29 +523,34 @@ export function buildTrack(trackId: TrackId, biome: BiomeSpec): BuiltTrack {
     return { sample, index: bestIdx, distanceSq: bestDistSq, lateral };
   };
 
-  // Erosion-noise expansive flooded alpine archipelago heightfield
+  // Erosion-noise expansive flooded alpine archipelago heightfield with natural talus-to-peak angles
   const sampleMountainHeightAt = (x: number, z: number): number => {
     const { distanceSq } = findClosestSample(x, z);
     const dist = Math.sqrt(distanceSq);
-    const erode = sampleErosionNoise(x * 0.62, z * 0.62);
+    const erode = sampleErosionNoise(x * 0.64, z * 0.64);
+    const sharpPeak = Math.pow(Math.max(0, erode), 1.28);
 
     // Sweeping dramatic peaks & scenic islands outside the flooded route channel
-    const rimDist = Math.max(0, (dist - channelHalfWidth) / 110);
-    const rimFactor = Math.min(1.45, rimDist * rimDist);
+    const rimDist = Math.max(0, (dist - channelHalfWidth) / 104);
+    const rimFactor = Math.min(1.52, Math.pow(rimDist, 1.48));
 
     // Monumental alpine mountain wall ring framing the outer flight zone
     const radial = Math.hypot(x, z);
-    const outerLift = Math.max(0, (radial - 430) * 0.34);
+    const outerLift = Math.max(0, (radial - 425) * 0.36);
 
     // Deep submerged seabed beneath water/lava/acid channels
-    const seabed = -12.5 + erode * 3.5;
+    const seabed = -12.5 + erode * 3.2;
     const lavaBoost = biome.surfaceType === 'lava' ? 1.16 : 1.0;
-    const mountainPeak = -5.5 + erode * 134.0 * lavaBoost + outerLift * (0.5 + erode * 0.85);
+    const mountainPeak =
+      -5.2 +
+      (erode * 58.0 + sharpPeak * 94.0) * lavaBoost +
+      outerLift * (0.45 + sharpPeak * 0.95);
 
     if (dist <= channelHalfWidth) return seabed;
-    const blend = Math.min(1, (dist - channelHalfWidth) / 84);
-    const smooth = blend * blend * (3 - 2 * blend);
-    return seabed * (1 - smooth) + (mountainPeak * Math.min(1, rimFactor + 0.14)) * smooth;
+    // Concave coastal talus profile rising into sharp fjord/alpine walls
+    const blend = Math.min(1, (dist - channelHalfWidth) / 76);
+    const talus = blend * blend * (2.6 - 1.6 * blend);
+    return seabed * (1 - talus) + (mountainPeak * Math.min(1, rimFactor + 0.14)) * talus;
   };
 
   const setActiveRing = (activeIndex: number) => {

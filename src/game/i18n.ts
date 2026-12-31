@@ -46,6 +46,66 @@ export interface Translations {
   respawnR: string;
   leftFlightZone: string;
   returningToMenu: string;
+  fullscreen: string;
+  exitFullscreen: string;
+  fullscreenDesc: string;
+  autoFullscreenLabel: string;
+  autoFullscreenDesc: string;
+  orientationLabel: string;
+  orientationDesc: string;
+  orientAuto: string;
+  orientLandscape: string;
+  orientPortrait: string;
+  leaderboard: string;
+  leaderboardTitle: string;
+  leaderboardSubtitle: string;
+  lbWins: string;
+  lbCoins: string;
+  lbPlaytime: string;
+  lbStreak: string;
+  lbJets: string;
+  lbAds: string;
+  lbMissions: string;
+  lbRank: string;
+  lbPilot: string;
+  lbEmpty: string;
+  lbGoogleNote: string;
+  lbRefresh: string;
+  lbSubmit: string;
+  lbSynced: string;
+  lbOffline: string;
+  lbCloudLive: string;
+  lbSignInPrompt: string;
+  account: string;
+  authTitle: string;
+  authSubtitle: string;
+  authGoogle: string;
+  authOr: string;
+  authTabSignIn: string;
+  authTabSignUp: string;
+  authIdentifierLabel: string;
+  authIdentifierPlaceholder: string;
+  authUsernameLabel: string;
+  authUsernamePlaceholder: string;
+  authEmailOptionalLabel: string;
+  authEmailPlaceholder: string;
+  authPasswordLabel: string;
+  authPasswordPlaceholder: string;
+  authSignInBtn: string;
+  authCreateBtn: string;
+  authGuestBtn: string;
+  authSignOut: string;
+  authSyncNow: string;
+  authSyncing: string;
+  authSynced: string;
+  authSyncError: string;
+  authProviderGoogle: string;
+  authProviderEmail: string;
+  authProviderUsername: string;
+  authProviderGuest: string;
+  authGuestHint: string;
+  authUsernameNote: string;
+  authConsoleTip: string;
 
   // HUD
   lap: string;
@@ -240,6 +300,66 @@ const EN: Translations = {
   respawnR: 'Respawn (R)',
   leftFlightZone: 'Left flight zone',
   returningToMenu: 'Returning to main menu',
+  fullscreen: 'Fullscreen',
+  exitFullscreen: 'Exit Fullscreen',
+  fullscreenDesc: 'Expand the game to fill the entire screen (F)',
+  autoFullscreenLabel: 'Auto-Fullscreen on Fly',
+  autoFullscreenDesc: 'Automatically enter fullscreen when starting a race',
+  orientationLabel: 'Screen Orientation',
+  orientationDesc: 'Rotate freely or lock landscape/portrait layout for mobile play',
+  orientAuto: 'Auto',
+  orientLandscape: 'Landscape',
+  orientPortrait: 'Portrait',
+  leaderboard: 'Leaderboard',
+  leaderboardTitle: 'Global Leaderboard',
+  leaderboardSubtitle: 'Real player rankings synced across pilots',
+  lbWins: 'Wins',
+  lbCoins: 'Coins',
+  lbPlaytime: 'Playtime',
+  lbStreak: 'Daily Streak',
+  lbJets: 'Jets Owned',
+  lbAds: 'Ads Watched',
+  lbMissions: 'Missions',
+  lbRank: 'Rank',
+  lbPilot: 'Pilot',
+  lbEmpty: 'No pilots ranked yet. Fly a race to appear on the board!',
+  lbGoogleNote: 'Sign in with Google, Username/Email + Password, or Guest to sync your stats and compete globally across all 7 categories.',
+  lbRefresh: 'Refresh',
+  lbSubmit: 'Sync Score',
+  lbSynced: 'Synced',
+  lbOffline: 'Offline mode (saved locally)',
+  lbCloudLive: 'Live cloud rankings powered by Firestore.',
+  lbSignInPrompt: 'Sign in to publish your score & save progress to the cloud.',
+  account: 'Account',
+  authTitle: 'Pilot Account',
+  authSubtitle: 'Sign in to sync your 500 jets, coins, missions, and global rank',
+  authGoogle: 'Continue with Google',
+  authOr: 'OR',
+  authTabSignIn: 'Sign In',
+  authTabSignUp: 'Create Account',
+  authIdentifierLabel: 'Username or Email',
+  authIdentifierPlaceholder: 'e.g. ace_pilot or you@email.com',
+  authUsernameLabel: 'Username',
+  authUsernamePlaceholder: 'e.g. falcon_01',
+  authEmailOptionalLabel: 'Email (Optional)',
+  authEmailPlaceholder: 'you@email.com',
+  authPasswordLabel: 'Password',
+  authPasswordPlaceholder: 'Minimum 6 characters',
+  authSignInBtn: 'Sign In',
+  authCreateBtn: 'Create Account',
+  authGuestBtn: 'Continue as Guest',
+  authSignOut: 'Sign Out',
+  authSyncNow: 'Sync Cloud Save',
+  authSyncing: 'Syncing...',
+  authSynced: 'Cloud Synced',
+  authSyncError: 'Sync pending',
+  authProviderGoogle: 'Google Account',
+  authProviderEmail: 'Email Account',
+  authProviderUsername: 'Username Account',
+  authProviderGuest: 'Guest Pilot',
+  authGuestHint: 'Guest progress is saved online for this session. Switch to Google or create an account to keep it forever.',
+  authUsernameNote: 'Leave email blank to sign in using Username + Password only.',
+  authConsoleTip: 'Google Sign-In works immediately. To also enable Email/Username & Guest login, toggle them ON in Firebase Console → Authentication → Sign-in method.',
 
   lap: 'Lap',
   gate: 'Gate',
@@ -428,6 +548,66 @@ const AR: Translations = {
   respawnR: 'عودة للطيران (R)',
   leftFlightZone: 'خرجت من منطقة الطيران',
   returningToMenu: 'جاري العودة للقائمة الرئيسية',
+  fullscreen: 'ملء الشاشة',
+  exitFullscreen: 'إنهاء ملء الشاشة',
+  fullscreenDesc: 'توسيع اللعبة لتملأ الشاشة بالكامل (F)',
+  autoFullscreenLabel: 'ملء الشاشة تلقائياً عند الانطلاق',
+  autoFullscreenDesc: 'الدخول لوضع ملء الشاشة تلقائياً عند بدء السباق',
+  orientationLabel: 'وضع واتجاه الشاشة',
+  orientationDesc: 'تبديل تلقائي عند قلب الهاتف أو تثبيت الوضع العرضي/الطولي لإظهار كل الأزرار',
+  orientAuto: 'تلقائي',
+  orientLandscape: 'عرضي',
+  orientPortrait: 'طولي',
+  leaderboard: 'المتصدرين',
+  leaderboardTitle: 'لوحة المتصدرين',
+  leaderboardSubtitle: 'ترتيب اللاعبين الحقيقي في 7 فئات',
+  lbWins: 'الانتصارات',
+  lbCoins: 'الأموال',
+  lbPlaytime: 'وقت اللعب',
+  lbStreak: 'الدخول اليومي',
+  lbJets: 'الطائرات',
+  lbAds: 'الإعلانات',
+  lbMissions: 'المهمات',
+  lbRank: 'المركز',
+  lbPilot: 'الطيار',
+  lbEmpty: 'لا يوجد متصدرون بعد. أكمل سباقاً أو حدّث نقاطك لتظهر في القائمة!',
+  lbGoogleNote: 'سجّل الدخول بحساب Google أو اسم المستخدم/البريد وكلمة المرور أو كضيف لمزامنة تقدمك والمنافسة في جميع الفئات الـ 7.',
+  lbRefresh: 'تحديث',
+  lbSubmit: 'مزامنة',
+  lbSynced: 'تمت المزامنة',
+  lbOffline: 'وضع غير متصل (محفوظ محلياً)',
+  lbCloudLive: 'الترتيب العالمي المباشر متصل بالسحابة.',
+  lbSignInPrompt: 'سجّل الدخول لنشر نتيجتك وحفظ تقدمك سحابياً.',
+  account: 'الحساب',
+  authTitle: 'حساب الطيار',
+  authSubtitle: 'سجّل الدخول لحفظ طائراتك وعملاتك ومهماتك وترتيبك العالمي',
+  authGoogle: 'المتابعة باستخدام Google',
+  authOr: 'أو',
+  authTabSignIn: 'تسجيل الدخول',
+  authTabSignUp: 'إنشاء حساب',
+  authIdentifierLabel: 'اسم المستخدم أو البريد الإلكتروني',
+  authIdentifierPlaceholder: 'مثال: ace_pilot أو you@email.com',
+  authUsernameLabel: 'اسم المستخدم',
+  authUsernamePlaceholder: 'مثال: falcon_01',
+  authEmailOptionalLabel: 'البريد الإلكتروني (اختياري)',
+  authEmailPlaceholder: 'you@email.com',
+  authPasswordLabel: 'كلمة المرور',
+  authPasswordPlaceholder: '6 أحرف على الأقل',
+  authSignInBtn: 'دخول',
+  authCreateBtn: 'إنشاء الحساب',
+  authGuestBtn: 'الدخول كضيف',
+  authSignOut: 'تسجيل الخروج',
+  authSyncNow: 'مزامنة الحفظ السحابي',
+  authSyncing: 'جاري المزامنة...',
+  authSynced: 'متزامن سحابياً',
+  authSyncError: 'بانتظار المزامنة',
+  authProviderGoogle: 'حساب Google',
+  authProviderEmail: 'بريد إلكتروني',
+  authProviderUsername: 'اسم مستخدم',
+  authProviderGuest: 'طيار ضيف',
+  authGuestHint: 'حساب الضيف يحفظ تقدمك حالياً. سجّل بـ Google أو أنشئ حساباً لحفظه بشكل دائم على أي جهاز.',
+  authUsernameNote: 'اترك البريد فارغاً إذا كنت تريد التسجيل باسم المستخدم وكلمة المرور فقط.',
+  authConsoleTip: 'تسجيل الدخول بـ Google جاهز فوراً. لتفعيل الدخول باسم المستخدم/البريد والضيف أيضاً، فعّلهما من Firebase Console ← Authentication ← Sign-in method.',
 
   lap: 'اللفة',
   gate: 'البوابة',
@@ -633,6 +813,11 @@ const FR: Partial<Translations> = {
   claim: 'Réclamer',
   showMore: 'Afficher plus',
   raceAgain: 'Rejouer',
+  fullscreen: 'Plein écran',
+  exitFullscreen: 'Quitter le plein écran',
+  fullscreenDesc: 'Étendre le jeu sur tout l’écran (F)',
+  autoFullscreenLabel: 'Plein écran auto en vol',
+  autoFullscreenDesc: 'Passer en plein écran au départ de la course',
 };
 
 const ES: Partial<Translations> = {
@@ -675,6 +860,11 @@ const ES: Partial<Translations> = {
   claim: 'Reclamar',
   showMore: 'Mostrar más',
   raceAgain: 'Correr de nuevo',
+  fullscreen: 'Pantalla completa',
+  exitFullscreen: 'Salir de pantalla completa',
+  fullscreenDesc: 'Expandir el juego a toda la pantalla (F)',
+  autoFullscreenLabel: 'Pantalla completa automática',
+  autoFullscreenDesc: 'Activar pantalla completa al empezar la carrera',
 };
 
 const DE: Partial<Translations> = {
@@ -717,6 +907,11 @@ const DE: Partial<Translations> = {
   claim: 'Abholen',
   showMore: 'Mehr anzeigen',
   raceAgain: 'Nochmal fliegen',
+  fullscreen: 'Vollbild',
+  exitFullscreen: 'Vollbild beenden',
+  fullscreenDesc: 'Spiel über den gesamten Bildschirm erweitern (F)',
+  autoFullscreenLabel: 'Auto-Vollbild beim Start',
+  autoFullscreenDesc: 'Beim Rennstart automatisch Vollbild aktivieren',
 };
 
 const TR: Partial<Translations> = {
@@ -759,6 +954,11 @@ const TR: Partial<Translations> = {
   claim: 'Al',
   showMore: 'Daha Fazla',
   raceAgain: 'Tekrar Yarış',
+  fullscreen: 'Tam Ekran',
+  exitFullscreen: 'Tam Ekrandan Çık',
+  fullscreenDesc: 'Oyunu tüm ekrana yay (F)',
+  autoFullscreenLabel: 'Uçuşta Otomatik Tam Ekran',
+  autoFullscreenDesc: 'Yarış başlayınca otomatik tam ekrana geç',
 };
 
 const PT: Partial<Translations> = {
@@ -801,6 +1001,11 @@ const PT: Partial<Translations> = {
   claim: 'Resgatar',
   showMore: 'Mostrar mais',
   raceAgain: 'Correr novamente',
+  fullscreen: 'Tela cheia',
+  exitFullscreen: 'Sair da tela cheia',
+  fullscreenDesc: 'Expandir o jogo para toda a tela (F)',
+  autoFullscreenLabel: 'Tela cheia automática',
+  autoFullscreenDesc: 'Entrar em tela cheia ao iniciar a corrida',
 };
 
 const RU: Partial<Translations> = {
@@ -843,6 +1048,11 @@ const RU: Partial<Translations> = {
   claim: 'Забрать',
   showMore: 'Показать ещё',
   raceAgain: 'Ещё раз',
+  fullscreen: 'Полный экран',
+  exitFullscreen: 'Выйти из полного экрана',
+  fullscreenDesc: 'Развернуть игру на весь экран (F)',
+  autoFullscreenLabel: 'Авто полн. экран при старте',
+  autoFullscreenDesc: 'Автоматически включать полный экран при старте',
 };
 
 const DICTIONARIES: Record<LanguageId, Translations> = {

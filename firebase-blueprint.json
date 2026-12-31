@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private pilot account metadata including PII such as email and authentication provider.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Pilot display name shown in game and leaderboard."
+        },
+        "username": {
+          "type": "string",
+          "description": "Optional unique-style username handle entered during account signup."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Private email address (kept strictly outside public collections)."
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["google", "password", "username", "anonymous"],
+          "description": "Authentication method used to create or sign into this account."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL from Google Sign-In."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": ["uid", "displayName", "username", "email", "provider", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Private cloud save state for a pilot's jets, coins, missions, daily rewards, and lifetime stats.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document owner."
+        },
+        "coins": {
+          "type": "number",
+          "description": "Current spendable coin balance."
+        },
+        "selectedJetId": {
+          "type": "string",
+          "description": "Currently equipped jet ID (f1..f500)."
+        },
+        "unlockedJetIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of unlocked jet IDs (capped at 500)."
+        },
+        "claimedMissions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of claimed mission IDs (capped at 200)."
+        },
+        "adProgress": {
+          "type": "object",
+          "description": "Map of ad-unlock jet IDs to clips watched so far."
+        },
+        "dailyStreakDay": {
+          "type": "number",
+          "description": "Current day within the 7-day daily reward cycle (0..7)."
+        },
+        "lastDailyClaimDate": {
+          "type": ["string", "null"],
+          "description": "YYYY-MM-DD date string of the last daily reward claim."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Lifetime and daily race counters for missions and leaderboard syncing."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest cloud save write."
+        }
+      },
+      "required": [
+        "uid",
+        "coins",
+        "selectedJetId",
+        "unlockedJetIds",
+        "claimedMissions",
+        "adProgress",
+        "dailyStreakDay",
+        "lastDailyClaimDate",
+        "stats",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Publicly readable, non-PII ranking entry across 7 competitive categories.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Pilot callsign displayed on the leaderboard."
+        },
+        "jetId": {
+          "type": "string",
+          "description": "Currently equipped jet ID for livery accent indicator."
+        },
+        "wins": {
+          "type": "number",
+          "description": "Total 1st-place race victories."
+        },
+        "coins": {
+          "type": "number",
+          "description": "Current coin balance."
+        },
+        "playTimeSec": {
+          "type": "number",
+          "description": "Total active flight playtime in seconds."
+        },
+        "dailyStreak": {
+          "type": "number",
+          "description": "Best consecutive daily login streak."
+        },
+        "jetsOwned": {
+          "type": "number",
+          "description": "Total jets unlocked out of 500."
+        },
+        "adsWatched": {
+          "type": "number",
+          "description": "Total reward clips watched."
+        },
+        "missionsDone": {
+          "type": "number",
+          "description": "Total missions claimed out of 200."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest leaderboard sync."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "jetId",
+        "wins",
+        "coins",
+        "playTimeSec",
+        "dailyStreak",
+        "jetsOwned",
+        "adsWatched",
+        "missionsDone",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only private pilot profile containing PII (email, auth provider)."
+    },
+    "/users/{userId}/private/progress": {
+      "schema": { "$ref": "#/entities/UserProgress" },
+      "description": "Owner-only cloud save storing coins, unlocked jets, missions, and race stats."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII global leaderboard across 7 categories with owner-only validated writes."
+    }
+  }
+}

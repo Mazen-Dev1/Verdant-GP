@@ -74,6 +74,8 @@ export interface PlayerStats {
   maxSpeedKmh: number;
   zeroCrashWins: number;
   totalAdsWatched: number;
+  playTimeSec: number;
+  bestDailyStreak: number;
 }
 
 export interface PlayerProgress {
@@ -432,6 +434,8 @@ export function createDefaultProgress(): PlayerProgress {
       maxSpeedKmh: 0,
       zeroCrashWins: 0,
       totalAdsWatched: 0,
+      playTimeSec: 0,
+      bestDailyStreak: 1,
     },
   };
 }
@@ -439,12 +443,21 @@ export function createDefaultProgress(): PlayerProgress {
 export function normalizeTodayStats(progress: PlayerProgress): PlayerProgress {
   const today = getTodayKey();
   if (progress.stats.todayKey !== today) {
+    // Check whether previous login day was yesterday (consecutive calendar streak)
+    const prevDate = new Date(`${progress.stats.todayKey}T00:00:00`);
+    const curDate = new Date(`${today}T00:00:00`);
+    const diffDays = Number.isFinite(prevDate.getTime())
+      ? Math.round((curDate.getTime() - prevDate.getTime()) / 86400000)
+      : 0;
+    const prevStreak = progress.stats.bestDailyStreak || 1;
+    const nextStreak = diffDays === 1 ? prevStreak + 1 : diffDays > 1 ? 1 : prevStreak;
     return {
       ...progress,
       stats: {
         ...progress.stats,
         todayKey: today,
         racesPlayedToday: 0,
+        bestDailyStreak: Math.max(prevStreak, nextStreak),
       },
     };
   }

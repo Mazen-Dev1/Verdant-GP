@@ -33,12 +33,16 @@ import {
 } from './game/progression';
 import { MultiplayerClient, PartyRoomState } from './game/multiplayerClient';
 import { LanguageId, getTranslations, isRtlLanguage } from './game/i18n';
+import { useFullscreen } from './game/useFullscreen';
 import { HudOverlay } from './components/HudOverlay';
 import { SettingsDrawer, SettingsTab } from './components/SettingsDrawer';
 import { ShopModal } from './components/ShopModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { ResultsOverlay } from './components/ResultsOverlay';
 import { PartyModal } from './components/PartyModal';
+import { LeaderboardModal, syncLeaderboardScore } from './components/LeaderboardModal';
+import { AuthModal } from './components/AuthModal';
+import { mergePlayerProgress, useAuth } from './contexts/AuthContext';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
@@ -78,6 +82,7 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 export default function App() {
+  const appShellRef = useRef<HTMLElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<VerdantGameEngine | null>(null);
 
@@ -100,6 +105,30 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('graphics');
   const [shopOpen, setShopOpen] = useState(false);
   const [partyOpen, setPartyOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const {
+    user: authUser,
+    profile: authProfile,
+    loadCloudProgress,
+    scheduleCloudProgressSave,
+    saveCloudProgressNow,
+    syncCloudLeaderboard,
+  } = useAuth();
+  const mergedUidRef = useRef<string | null>(null);
+  const authUserRef = useRef(authUser);
+  authUserRef.current = authUser;
+  const authProfileRef = useRef(authProfile);
+  authProfileRef.current = authProfile;
+  const scheduleCloudSaveRef = useRef(scheduleCloudProgressSave);
+  scheduleCloudSaveRef.current = scheduleCloudProgressSave;
+  const saveCloudNowRef = useRef(saveCloudProgressNow);
+  saveCloudNowRef.current = saveCloudProgressNow;
+  const syncCloudLbRef = useRef(syncCloudLeaderboard);
+  syncCloudLbRef.current = syncCloudLeaderboard;
+  const [isPortrait, setIsPortrait] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  );
   const [partyClientId, setPartyClientId] = useState<string | null>(null);
   const [partyRoom, setPartyRoom] = useState<PartyRoomState | null>(null);
   const partyRoomRef = useRef<PartyRoomState | null>(null);
@@ -108,6 +137,7 @@ export default function App() {
   const mpClientRef = useRef<MultiplayerClient | null>(null);
   const [summary, setSummary] = useState<RaceSummary | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const fs = useFullscreen(appShellRef);
 
   const t = getTranslations(settings.language);
 
@@ -116,14 +146,115 @@ export default function App() {
     document.documentElement.dir = isRtlLanguage(settings.language) ? 'rtl' : 'ltr';
   }, [settings.language]);
 
-  const updateProgress = useCallback((updater: (prev: PlayerProgress) => PlayerProgress) => {
-    setProgress((prev) => {
-      const normalized = normalizeTodayStats(prev);
-      const next = updater(normalized);
-      saveProgress(next);
-      return next;
-    });
+  // Track device rotation live so buttons, minimap, joystick & speed gauge stay clearly visible
+  useEffect(() => {
+    const updateOrientation = () => {
+      if (settings.orientationMode === 'portrait') {
+        setIsPortrait(true);
+      } else if (settings.orientationMode === 'landscape') {
+        setIsPortrait(false);
+      } else {
+        setIsPortrait(window.innerHeight > window.innerWidth);
+      }
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, [settings.orientationMode]);
+
+  // Attempt safe Screen Orientation API lock when supported by the browser/WebView
+  useEffect(() => {
+    const orient = (screen as Screen & {
+      orientation?: { lock?: (mode: string) => Promise<void>; unlock?: () => void };
+    }).orientation;
+    if (!orient) return;
+    if (settings.orientationMode === 'auto') {
+      try {
+        orient.unlock?.();
+      } catch {
+        // ignore unsupported unlock
+      }
+      return;
+    }
+    if (typeof orient.lock === 'function') {
+      orient.lock(settings.orientationMode).catch(() => {
+        // Browsers outside fullscreen/PWA may decline orientation lock silently
+      });
+    }
+  }, [settings.orientationMode]);
+
+  // Real active playtime accumulation (every 5s while in active race / countdown — local only until finish/sync)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      if (phaseRef.current === 'racing' || phaseRef.current === 'countdown') {
+        setProgress((prev) => {
+          const normalized = normalizeTodayStats(prev);
+          const next: PlayerProgress = {
+            ...normalized,
+            stats: {
+              ...normalized.stats,
+              playTimeSec: (normalized.stats.playTimeSec || 0) + 5,
+            },
+          };
+          saveProgress(next);
+          return next;
+        });
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, []);
+
+  const updateProgress = useCallback(
+    (updater: (prev: PlayerProgress) => PlayerProgress, skipCloudSave = false) => {
+      setProgress((prev) => {
+        const normalized = normalizeTodayStats(prev);
+        const next = updater(normalized);
+        saveProgress(next);
+        if (!skipCloudSave && authUserRef.current) {
+          scheduleCloudSaveRef.current(next);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Merge cloud save once per authenticated session
+  useEffect(() => {
+    if (!authUser) {
+      mergedUidRef.current = null;
+      return;
+    }
+    if (mergedUidRef.current === authUser.uid) return;
+    mergedUidRef.current = authUser.uid;
+
+    void (async () => {
+      try {
+        const remote = await loadCloudProgress();
+        const merged = remote ? mergePlayerProgress(progressRef.current, remote) : progressRef.current;
+        setProgress(merged);
+        saveProgress(merged);
+        if (settingsRef.current.selectedJetId !== merged.selectedJetId) {
+          const nextSettings = { ...settingsRef.current, selectedJetId: merged.selectedJetId };
+          setSettings(nextSettings);
+          saveSettings(nextSettings);
+          engineRef.current?.applySettings(nextSettings, true);
+        }
+        await saveCloudProgressNow(merged);
+        await syncCloudLeaderboard(
+          authProfile?.displayName || settingsRef.current.playerName || 'ACE-01',
+          merged
+        );
+      } catch {
+        // Offline / transient cloud read failure keeps local save intact
+      }
+    })();
+  }, [authProfile?.displayName, authUser, loadCloudProgress, saveCloudProgressNow, syncCloudLeaderboard]);
 
   const handleEngineProgress = useCallback(
     (ev: EngineProgressEvent) => {
@@ -155,6 +286,19 @@ export default function App() {
         }
         return { ...prev, coins, stats: s };
       });
+      if (ev.type === 'finish') {
+        window.setTimeout(() => {
+          if (authUserRef.current) {
+            void saveCloudNowRef.current(progressRef.current);
+            void syncCloudLbRef.current(
+              settingsRef.current.playerName || authProfileRef.current?.displayName || 'ACE-01',
+              progressRef.current
+            );
+          } else {
+            void syncLeaderboardScore(settingsRef.current.playerName, progressRef.current);
+          }
+        }, 250);
+      }
     },
     [updateProgress]
   );
@@ -426,17 +570,21 @@ export default function App() {
         stats: {
           ...prev.stats,
           totalCoinsEarned: prev.stats.totalCoinsEarned + reward.coins,
+          bestDailyStreak: Math.max(prev.stats.bestDailyStreak || 1, day),
         },
       };
     });
   }, [updateProgress]);
 
   const handleStartRace = useCallback(() => {
+    if (settingsRef.current.autoFullscreen) {
+      void fs.enter();
+    }
     setSummary(null);
     setSettingsOpen(false);
     setShopOpen(false);
     engineRef.current?.startRace();
-  }, []);
+  }, [fs]);
 
   const handlePause = useCallback(() => {
     engineRef.current?.pause();
@@ -445,11 +593,6 @@ export default function App() {
   const handleResume = useCallback(() => {
     setSettingsOpen(false);
     engineRef.current?.resume();
-  }, []);
-
-  const handleRespawn = useCallback(() => {
-    setSettingsOpen(false);
-    engineRef.current?.respawnAfterCrash();
   }, []);
 
   const handleMainMenu = useCallback(() => {
@@ -538,6 +681,14 @@ export default function App() {
       const code = e.code;
       if (isInputFocused && code !== 'Escape') return;
       if (code === 'Escape' || code === 'KeyP') {
+        if (authOpen) {
+          setAuthOpen(false);
+          return;
+        }
+        if (leaderboardOpen) {
+          setLeaderboardOpen(false);
+          return;
+        }
         if (partyOpen) {
           setPartyOpen(false);
           return;
@@ -559,10 +710,13 @@ export default function App() {
         handleCycleCamera();
       } else if (code === 'KeyM') {
         handleToggleMute();
+      } else if (code === 'KeyF') {
+        e.preventDefault();
+        void fs.toggle();
       } else if (code === 'KeyH' && (hud.phase === 'racing' || hud.phase === 'countdown')) {
         handleToggleHudLock();
       } else if (code === 'KeyR' && hud.phase === 'crashed' && hud.crashReason !== 'boundary') {
-        handleRespawn();
+        handleRestartOrPartyRace();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -573,12 +727,15 @@ export default function App() {
     settingsOpen,
     shopOpen,
     partyOpen,
+    leaderboardOpen,
+    authOpen,
     handlePause,
     handleResume,
-    handleRespawn,
+    handleRestartOrPartyRace,
     handleCycleCamera,
     handleToggleMute,
     handleToggleHudLock,
+    fs,
   ]);
 
   const inActiveHud =
@@ -588,7 +745,12 @@ export default function App() {
     hud.phase === 'crashed';
 
   return (
-    <main className="relative h-full w-full overflow-hidden bg-[#0b1410]">
+    <main
+      ref={appShellRef}
+      className={`${
+        fs.isFallback ? 'fixed inset-0 z-50 h-dvh w-screen' : 'relative h-full w-full'
+      } overflow-hidden bg-[#0b1410]`}
+    >
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
       {webglError && (
@@ -598,7 +760,7 @@ export default function App() {
         </div>
       )}
 
-      {!webglError && hud.phase === 'title' && !settingsOpen && !shopOpen && !partyOpen && (
+      {!webglError && hud.phase === 'title' && !settingsOpen && !shopOpen && !partyOpen && !leaderboardOpen && !authOpen && (
         <TitleOverlay
           settings={settings}
           progress={progress}
@@ -617,8 +779,14 @@ export default function App() {
             setPartyError(null);
             setPartyOpen(true);
           }}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenAuth={() => setAuthOpen(true)}
+          accountName={authUser ? authProfile?.displayName || authUser.displayName || 'Pilot' : null}
+          accountPhotoUrl={authProfile?.photoUrl || authUser?.photoURL || null}
           onChangePlayerName={handleChangePlayerName}
           onChangeLanguage={handleChangeLanguage}
+          isFullscreen={fs.isFullscreen}
+          onToggleFullscreen={() => void fs.toggle()}
         />
       )}
 
@@ -637,6 +805,9 @@ export default function App() {
           onToggleHudLock={handleToggleHudLock}
           onJoystickMove={handleJoystickMove}
           onBoostButton={handleBoostButton}
+          isFullscreen={fs.isFullscreen}
+          onToggleFullscreen={() => void fs.toggle()}
+          isPortrait={isPortrait}
         />
       )}
 
@@ -733,19 +904,22 @@ export default function App() {
                   <>
                     <button
                       type="button"
-                      onClick={handleRespawn}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
-                    >
-                      <Play className="h-4 w-4 fill-current" />
-                      <span>{t.respawnR}</span>
-                    </button>
-                    <button
-                      type="button"
                       onClick={handleRestartOrPartyRace}
-                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 text-sm font-semibold text-[#04130c] transition-colors hover:bg-emerald-300 cursor-pointer"
                     >
                       <RotateCcw className="h-4 w-4" />
                       <span>{t.restart}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsTab('graphics');
+                        setSettingsOpen(true);
+                      }}
+                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/14 text-sm font-medium text-[#f4f8f3] transition-colors hover:bg-white/10 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-4 w-4 text-emerald-300" />
+                      <span>{t.settings}</span>
                     </button>
                     <button
                       type="button"
@@ -790,6 +964,33 @@ export default function App() {
           onWatchAdForCoins={handleWatchAdForCoins}
           onClaimMission={handleClaimMission}
           onClaimDaily={handleClaimDaily}
+        />
+      )}
+
+      {leaderboardOpen && (
+        <LeaderboardModal
+          language={settings.language}
+          playerName={settings.playerName}
+          progress={progress}
+          onClose={() => setLeaderboardOpen(false)}
+          onOpenAuth={() => {
+            setLeaderboardOpen(false);
+            setAuthOpen(true);
+          }}
+        />
+      )}
+
+      {authOpen && (
+        <AuthModal
+          language={settings.language}
+          playerName={settings.playerName}
+          progress={progress}
+          onClose={() => setAuthOpen(false)}
+          onSignedInSync={(displayName) => {
+            if (!settingsRef.current.playerName || settingsRef.current.playerName === 'ACE-01') {
+              handleChangePlayerName(displayName);
+            }
+          }}
         />
       )}
 
@@ -842,9 +1043,11 @@ export default function App() {
           settings={settings}
           onChange={handleSettingsChange}
           onClose={() => setSettingsOpen(false)}
-          inRace={hud.phase === 'paused'}
+          inRace={hud.phase === 'paused' || hud.phase === 'crashed'}
           onRestartRace={handleRestartOrPartyRace}
           initialTab={settingsTab}
+          isFullscreen={fs.isFullscreen}
+          onToggleFullscreen={() => void fs.toggle()}
         />
       )}
     </main>

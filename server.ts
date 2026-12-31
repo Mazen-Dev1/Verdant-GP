@@ -63,6 +63,86 @@ interface ClientMeta {
 const rooms = new Map<string, PartyRoom>();
 const clientMeta = new WeakMap<WebSocket, ClientMeta>();
 
+interface LeaderboardRecord {
+  id: string;
+  name: string;
+  jetId: string;
+  wins: number;
+  coins: number;
+  playTimeSec: number;
+  dailyStreak: number;
+  jetsOwned: number;
+  adsWatched: number;
+  missionsDone: number;
+  updatedAt: number;
+}
+
+const LEADERBOARD_FILE = path.resolve(__dirname, 'data', 'leaderboard.json');
+const MAX_LEADERBOARD_RECORDS = 100;
+const leaderboardMap = new Map<string, LeaderboardRecord>();
+
+function loadLeaderboardDisk(): void {
+  try {
+    if (!fs.existsSync(LEADERBOARD_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(LEADERBOARD_FILE, 'utf-8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const id = sanitizeLeaderboardId(r.id);
+      if (!id) continue;
+      leaderboardMap.set(id, sanitizeLeaderboardRecord(id, r));
+    }
+  } catch {
+    // ignore read errors; run with in-memory leaderboard
+  }
+}
+
+function saveLeaderboardDisk(): void {
+  try {
+    const dir = path.dirname(LEADERBOARD_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      LEADERBOARD_FILE,
+      JSON.stringify(Array.from(leaderboardMap.values())),
+      'utf-8'
+    );
+  } catch {
+    // ignore write errors in read-only runtimes
+  }
+}
+
+function sanitizeLeaderboardId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+}
+
+function clampNonNegInt(raw: unknown, max: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(max, Math.floor(raw)));
+}
+
+function sanitizeLeaderboardRecord(
+  id: string,
+  r: Record<string, unknown>
+): LeaderboardRecord {
+  return {
+    id,
+    name: sanitizeName(r.name),
+    jetId: sanitizeJetId(r.jetId),
+    wins: clampNonNegInt(r.wins, 1000000),
+    coins: clampNonNegInt(r.coins, 50000000),
+    playTimeSec: clampNonNegInt(r.playTimeSec, 36000000),
+    dailyStreak: clampNonNegInt(r.dailyStreak, 36500),
+    jetsOwned: clampNonNegInt(r.jetsOwned, 500),
+    adsWatched: clampNonNegInt(r.adsWatched, 1000000),
+    missionsDone: clampNonNegInt(r.missionsDone, 200),
+    updatedAt: Date.now(),
+  };
+}
+
+loadLeaderboardDisk();
+
 function sanitizeName(raw: unknown): string {
   if (typeof raw !== 'string') return 'PILOT';
   const cleaned = raw.replace(/[^\p{L}\p{N}_\- ]/gu, '').trim().slice(0, 14);
@@ -180,6 +260,75 @@ async function startServer(): Promise<void> {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
+  });
+
+  app.get('/api/leaderboard', (req, res) => {
+    const allowedCategories = new Set([
+      'wins',
+      'coins',
+      'playTimeSec',
+      'dailyStreak',
+      'jetsOwned',
+      'adsWatched',
+      'missionsDone',
+    ]);
+    const catParam = typeof req.query.category === 'string' ? req.query.category : 'wins';
+    const category = allowedCategories.has(catParam)
+      ? (catParam as keyof Pick<
+          LeaderboardRecord,
+          'wins' | 'coins' | 'playTimeSec' | 'dailyStreak' | 'jetsOwned' | 'adsWatched' | 'missionsDone'
+        >)
+      : 'wins';
+
+    const entries = Array.from(leaderboardMap.values())
+      .sort((a, b) => b[category] - a[category] || b.updatedAt - a.updatedAt)
+      .slice(0, 50);
+
+    res.json({ category, entries, total: leaderboardMap.size });
+  });
+
+  app.post('/api/leaderboard', (req, res) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid payload' });
+      return;
+    }
+    const id = sanitizeLeaderboardId(body.id);
+    if (!id || id.length < 6) {
+      res.status(400).json({ error: 'Invalid player id' });
+      return;
+    }
+    const clean = sanitizeLeaderboardRecord(id, body);
+    const prev = leaderboardMap.get(id);
+    // Keep monotonic bests per player so casual syncs don't wipe progress on bad tabs
+    const merged: LeaderboardRecord = prev
+      ? {
+          ...clean,
+          wins: Math.max(prev.wins, clean.wins),
+          coins: Math.max(prev.coins, clean.coins),
+          playTimeSec: Math.max(prev.playTimeSec, clean.playTimeSec),
+          dailyStreak: Math.max(prev.dailyStreak, clean.dailyStreak),
+          jetsOwned: Math.max(prev.jetsOwned, clean.jetsOwned),
+          adsWatched: Math.max(prev.adsWatched, clean.adsWatched),
+          missionsDone: Math.max(prev.missionsDone, clean.missionsDone),
+        }
+      : clean;
+
+    leaderboardMap.set(id, merged);
+
+    // Keep store bounded to top active entries
+    if (leaderboardMap.size > MAX_LEADERBOARD_RECORDS) {
+      const sorted = Array.from(leaderboardMap.values()).sort(
+        (a, b) => b.wins - a.wins || b.coins - a.coins || b.updatedAt - a.updatedAt
+      );
+      leaderboardMap.clear();
+      for (const item of sorted.slice(0, MAX_LEADERBOARD_RECORDS)) {
+        leaderboardMap.set(item.id, item);
+      }
+    }
+
+    saveLeaderboardDisk();
+    res.json({ ok: true, entry: merged });
   });
 
   const server = http.createServer(app);

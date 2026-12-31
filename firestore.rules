@@ -1,0 +1,258 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-Deny Catch-All (Pillar 1)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string && (url.size() == 0 || (url.size() <= 500 && url.matches('^https://.*')));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'username',
+          'email',
+          'provider',
+          'photoUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'username',
+          'email',
+          'provider',
+          'photoUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24
+        && data.username is string && data.username.size() <= 20
+        && data.email is string && data.email.size() <= 120
+        && data.provider is string && data.provider in ['google', 'password', 'username', 'anonymous']
+        && isValidPhotoUrl(data.photoUrl)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidStats(stats) {
+      return stats is map
+        && stats.keys().hasAll([
+          'wins',
+          'finishes',
+          'deaths',
+          'racesPlayedToday',
+          'todayKey',
+          'ringsPassed',
+          'totalCoinsEarned',
+          'maxSpeedKmh',
+          'zeroCrashWins',
+          'totalAdsWatched',
+          'playTimeSec',
+          'bestDailyStreak'
+        ])
+        && stats.keys().hasOnly([
+          'wins',
+          'finishes',
+          'deaths',
+          'racesPlayedToday',
+          'todayKey',
+          'ringsPassed',
+          'totalCoinsEarned',
+          'maxSpeedKmh',
+          'zeroCrashWins',
+          'totalAdsWatched',
+          'playTimeSec',
+          'bestDailyStreak'
+        ])
+        && isValidNumber(stats.wins, 0, 100000)
+        && isValidNumber(stats.finishes, 0, 100000)
+        && isValidNumber(stats.deaths, 0, 500000)
+        && isValidNumber(stats.racesPlayedToday, 0, 5000)
+        && stats.todayKey is string && stats.todayKey.size() >= 8 && stats.todayKey.size() <= 16
+        && isValidNumber(stats.ringsPassed, 0, 10000000)
+        && isValidNumber(stats.totalCoinsEarned, 0, 100000000)
+        && isValidNumber(stats.maxSpeedKmh, 0, 2000)
+        && isValidNumber(stats.zeroCrashWins, 0, 100000)
+        && isValidNumber(stats.totalAdsWatched, 0, 100000)
+        && isValidNumber(stats.playTimeSec, 0, 100000000)
+        && isValidNumber(stats.bestDailyStreak, 0, 36500);
+    }
+
+    function isValidUserProgress(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'coins',
+          'selectedJetId',
+          'unlockedJetIds',
+          'claimedMissions',
+          'adProgress',
+          'dailyStreakDay',
+          'lastDailyClaimDate',
+          'stats',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'coins',
+          'selectedJetId',
+          'unlockedJetIds',
+          'claimedMissions',
+          'adProgress',
+          'dailyStreakDay',
+          'lastDailyClaimDate',
+          'stats',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId
+        && isValidNumber(data.coins, 0, 50000000)
+        && data.selectedJetId is string && data.selectedJetId.size() >= 1 && data.selectedJetId.size() <= 12
+        && data.unlockedJetIds is list && data.unlockedJetIds.size() <= 500
+        && data.claimedMissions is list && data.claimedMissions.size() <= 200
+        && data.adProgress is map && data.adProgress.size() <= 200
+        && isValidNumber(data.dailyStreakDay, 0, 7)
+        && (data.lastDailyClaimDate == null || (data.lastDailyClaimDate is string && data.lastDailyClaimDate.size() <= 16))
+        && isValidStats(data.stats)
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'jetId',
+          'wins',
+          'coins',
+          'playTimeSec',
+          'dailyStreak',
+          'jetsOwned',
+          'adsWatched',
+          'missionsDone',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'jetId',
+          'wins',
+          'coins',
+          'playTimeSec',
+          'dailyStreak',
+          'jetsOwned',
+          'adsWatched',
+          'missionsDone',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 20
+        && data.jetId is string && data.jetId.size() >= 1 && data.jetId.size() <= 12
+        && isValidNumber(data.wins, 0, 100000)
+        && isValidNumber(data.coins, 0, 50000000)
+        && isValidNumber(data.playTimeSec, 0, 100000000)
+        && isValidNumber(data.dailyStreak, 0, 36500)
+        && isValidNumber(data.jetsOwned, 0, 500)
+        && isValidNumber(data.adsWatched, 0, 100000)
+        && isValidNumber(data.missionsDone, 0, 200)
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // 2. Private User Profile (PII isolated here, strictly owner-only)
+    match /users/{userId}/private/profile {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'username',
+          'email',
+          'provider',
+          'photoUrl',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 3. Private Cloud Progress Save (strictly owner-only)
+    match /users/{userId}/private/progress {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProgress(request.resource.data, userId);
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProgress(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'coins',
+          'selectedJetId',
+          'unlockedJetIds',
+          'claimedMissions',
+          'adProgress',
+          'dailyStreakDay',
+          'lastDailyClaimDate',
+          'stats',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 4. Public Non-PII Global Leaderboard (7 competitive categories)
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(request.resource.data, userId);
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name',
+          'jetId',
+          'wins',
+          'coins',
+          'playTimeSec',
+          'dailyStreak',
+          'jetsOwned',
+          'adsWatched',
+          'missionsDone',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

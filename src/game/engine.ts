@@ -87,6 +87,9 @@ interface PlaneEntity {
   aiLatOffset: number;
   aiAltOffset: number;
   aiSkill: number;
+  aiDecisionTimer: number;
+  aiPhaseSeed: number;
+  aiWanderOffset: number;
   propAngle: number;
 }
 
@@ -98,10 +101,37 @@ interface Particle {
   vx: number;
   vy: number;
   vz: number;
+  gravity: number;
+  drag: number;
   life: number;
   maxLife: number;
   scale: number;
   color: THREE.Color;
+}
+
+interface SplashRing {
+  active: boolean;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  delay: number;
+  duration: number;
+  maxRadius: number;
+  baseOpacity: number;
+}
+
+interface AmbientSkyPlane {
+  rig: PlaneRacerRig;
+  centerX: number;
+  centerZ: number;
+  radiusX: number;
+  radiusZ: number;
+  baseAlt: number;
+  altAmp: number;
+  angularSpeed: number;
+  phase: number;
+  figureEight: boolean;
+  trailAccum: number;
 }
 
 const _camTargetPos = new THREE.Vector3();
@@ -124,8 +154,11 @@ export class VerdantGameEngine {
   private track: BuiltTrack | null = null;
   private env: BuiltEnvironment | null = null;
   private planes: PlaneEntity[] = [];
+  private ambientPlanes: AmbientSkyPlane[] = [];
   private particleMesh: THREE.InstancedMesh;
   private particles: Particle[] = [];
+  private splashRings: SplashRing[] = [];
+  private splashRingGeo: THREE.RingGeometry;
 
   private settings: GameSettings;
   private phase: GamePhase = 'title';
@@ -178,6 +211,7 @@ export class VerdantGameEngine {
   private currentBlur = 0;
 
   private resizeObserver: ResizeObserver;
+  private resizeHandler: () => void;
   private keyDownHandler: (e: KeyboardEvent) => void;
   private keyUpHandler: (e: KeyboardEvent) => void;
   private blurHandler: () => void;
@@ -217,12 +251,13 @@ export class VerdantGameEngine {
     this.shadowTex = createContactShadowTexture();
     this.jetSkinMaps = createJetSkinTextures(this.maxAnisotropy);
 
-    // Instanced particle pool for wingtip vapor trails, water spray, boost sparks
-    const maxParticles = 220;
+    // Instanced particle pool for wingtip vapor trails, water spray, boost sparks, & dramatic splash crowns
+    const maxParticles = 380;
     const pGeo = new THREE.OctahedronGeometry(0.45, 0);
-    const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, depthWrite: false });
+    const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, depthWrite: false });
     this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, maxParticles);
     this.particleMesh.frustumCulled = false;
+    this.particleMesh.renderOrder = 4;
     this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < maxParticles; i++) {
       this.particles.push({
@@ -233,6 +268,8 @@ export class VerdantGameEngine {
         vx: 0,
         vy: 0,
         vz: 0,
+        gravity: 0,
+        drag: 0,
         life: 0,
         maxLife: 0.5,
         scale: 0,
@@ -246,11 +283,41 @@ export class VerdantGameEngine {
     }
     this.scene.add(this.particleMesh);
 
+    // Expanding concentric foam ripple rings for dramatic water splash impacts
+    this.splashRingGeo = new THREE.RingGeometry(0.68, 1.0, 40);
+    this.splashRingGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? 0xf8fdff : i === 1 ? 0xc8f0ff : 0x7dd3fc,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.splashRingGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      this.scene.add(mesh);
+      this.splashRings.push({
+        active: false,
+        mesh,
+        mat,
+        age: 0,
+        delay: i * 0.14,
+        duration: 1.15 + i * 0.25,
+        maxRadius: 26 + i * 14,
+        baseOpacity: i === 0 ? 0.92 : i === 1 ? 0.72 : 0.52,
+      });
+    }
+
     this.rebuildWorld(true);
     this.gfx.prewarm();
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
+    this.resizeHandler = () => this.handleResize();
+    window.addEventListener('resize', this.resizeHandler);
+    document.addEventListener('fullscreenchange', this.resizeHandler);
 
     this.keyDownHandler = (e) => this.handleKey(e, true);
     this.keyUpHandler = (e) => this.handleKey(e, false);
@@ -450,6 +517,8 @@ export class VerdantGameEngine {
   }
 
   private clearWorld(): void {
+    this.clearParticles();
+    this.clearSplashRings();
     if (this.track) {
       this.scene.remove(this.track.group);
       this.track.dispose();
@@ -461,6 +530,127 @@ export class VerdantGameEngine {
       this.env = null;
     }
     this.clearPlanes();
+    this.clearAmbientPlanes();
+  }
+
+  private clearAmbientPlanes(): void {
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    for (const ap of this.ambientPlanes) {
+      this.scene.remove(ap.rig.root);
+      ap.rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+            disposedGeos.add(obj.geometry);
+            obj.geometry.dispose();
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (mat && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        }
+      });
+      ap.rig.propBlur.geometry.dispose();
+      (ap.rig.propBlur.material as THREE.Material).dispose();
+      ap.rig.contactShadow.geometry.dispose();
+      (ap.rig.contactShadow.material as THREE.Material).dispose();
+      const tagMat = ap.rig.nameTag.material as THREE.SpriteMaterial;
+      tagMat.map?.dispose();
+      tagMat.dispose();
+    }
+    this.ambientPlanes = [];
+  }
+
+  private spawnAmbientPlanes(): void {
+    this.clearAmbientPlanes();
+    const isLowPoly = this.settings.polyMode === 'lowpoly';
+    const count = isLowPoly ? 3 : 6;
+    const stride = Math.max(1, Math.floor(JET_CATALOG.length / count));
+
+    for (let i = 0; i < count; i++) {
+      const spec = JET_CATALOG[(i * stride + 17) % JET_CATALOG.length];
+      const rig = buildJetRacer(
+        spec,
+        this.shadowTex,
+        this.jetSkinMaps,
+        isLowPoly,
+        spec.code,
+        false
+      );
+      rig.contactShadow.visible = false;
+      rig.nameTag.visible = false;
+      const scale = 1.05 + (i % 3) * 0.18;
+      rig.root.scale.setScalar(scale);
+      rig.root.rotation.order = 'YXZ';
+      this.scene.add(rig.root);
+
+      const dir = i % 2 === 0 ? 1 : -1;
+      this.ambientPlanes.push({
+        rig,
+        centerX: Math.cos(i * 1.4) * 55,
+        centerZ: Math.sin(i * 1.7) * 55,
+        radiusX: 250 + (i % 3) * 85,
+        radiusZ: 210 + ((i + 1) % 3) * 90,
+        baseAlt: 72 + (i % 4) * 14,
+        altAmp: 8 + (i % 3) * 4.5,
+        angularSpeed: dir * (0.14 + (i % 3) * 0.035),
+        phase: i * 1.047,
+        figureEight: i % 2 === 1,
+        trailAccum: i * 0.04,
+      });
+    }
+  }
+
+  private updateAmbientPlanes(dt: number): void {
+    const samplePos = (ap: AmbientSkyPlane, u: number) => {
+      const x = ap.centerX + Math.sin(u) * ap.radiusX;
+      const z = ap.figureEight
+        ? ap.centerZ + Math.sin(u * 2.0) * (ap.radiusZ * 0.72)
+        : ap.centerZ + Math.cos(u) * ap.radiusZ;
+      const y = ap.baseAlt + Math.sin(u * 1.5 + ap.phase) * ap.altAmp;
+      return { x, y, z };
+    };
+
+    for (const ap of this.ambientPlanes) {
+      const u = ap.phase + this.simTime * ap.angularSpeed;
+      const cur = samplePos(ap, u);
+      const ahead = samplePos(ap, u + Math.sign(ap.angularSpeed) * 0.06);
+      const next = samplePos(ap, u + Math.sign(ap.angularSpeed) * 0.14);
+
+      const dx = ahead.x - cur.x;
+      const dy = ahead.y - cur.y;
+      const dz = ahead.z - cur.z;
+      const heading = Math.atan2(-dx, -dz);
+      const horiz = Math.max(0.001, Math.hypot(dx, dz));
+      const pitch = Math.atan2(dy, horiz);
+
+      // Compute natural aerodynamic roll bank angle from curvature between current and upcoming heading
+      const nextHeading = Math.atan2(-(next.x - ahead.x), -(next.z - ahead.z));
+      let hDiff = nextHeading - heading;
+      while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+      while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+      const bank = THREE.MathUtils.clamp(hDiff * 7.5, -0.78, 0.78);
+
+      ap.rig.root.position.set(cur.x, cur.y, cur.z);
+      ap.rig.root.rotation.set(pitch, heading, bank);
+
+      // Subtle live afterburner glow pulse
+      const flameLen = 0.85 + Math.sin(this.simTime * 24 + ap.phase * 5) * 0.18;
+      ap.rig.boostGlow.scale.set(0.9, 0.9, flameLen);
+
+      // Crisp overhead wingtip contrails
+      ap.trailAccum += dt;
+      if (ap.trailAccum >= 0.075) {
+        ap.trailAccum = 0;
+        ap.rig.wingtipLeft.getWorldPosition(_tipL);
+        ap.rig.wingtipRight.getWorldPosition(_tipR);
+        this.spawnParticle(_tipL.x, _tipL.y, _tipL.z, 0, 0.25, 0, 0.82, 1.35, 0xf2f8ff);
+        this.spawnParticle(_tipR.x, _tipR.y, _tipR.z, 0, 0.25, 0, 0.82, 1.35, 0xf2f8ff);
+      }
+    }
   }
 
   private rebuildWorld(resetToTitlePos = true): void {
@@ -486,6 +676,7 @@ export class VerdantGameEngine {
     this.scene.add(this.env.group);
 
     this.spawnPlanes();
+    this.spawnAmbientPlanes();
 
     if (resetToTitlePos) {
       this.phase = prevPhase === 'racing' || prevPhase === 'countdown' ? prevPhase : 'title';
@@ -677,9 +868,9 @@ export class VerdantGameEngine {
         pitch: 0,
         bank: 0,
         speed: entry.jetSpec.physics.cruiseSpeed * 0.7,
-        boostCharge: 85,
+        boostCharge: entry.isPlayer ? 85 : 58 + ((i * 13) % 30),
         boostTimer: 0,
-        boostCooldown: 0,
+        boostCooldown: entry.isPlayer ? 0 : 1.1 + i * 1.4 + Math.random() * 1.6,
         isSkimmingWater: false,
         wrongWay: false,
         sampleIndex: startIdx,
@@ -695,7 +886,10 @@ export class VerdantGameEngine {
         dewdropsCollected: 0,
         aiLatOffset: col * 3.8,
         aiAltOffset: (i % 2 === 0 ? 1 : -1) * 1.4,
-        aiSkill: skillBase + Math.max(0, i - 1) * 0.03,
+        aiSkill: skillBase + Math.max(0, i - 1) * 0.025 + (Math.random() - 0.5) * 0.03,
+        aiDecisionTimer: 0.4 + i * 0.65 + Math.random() * 0.85,
+        aiPhaseSeed: i * 2.13 + Math.random() * 1.7,
+        aiWanderOffset: 0,
         propAngle: i * 1.2,
       });
     }
@@ -711,6 +905,8 @@ export class VerdantGameEngine {
   public startRace(): void {
     this.sound.unlock();
     this.resetInputs();
+    this.clearParticles();
+    this.clearSplashRings();
     this.camGlideX = 0;
     this.camGlideY = 0;
     this.crashReason = null;
@@ -740,6 +936,8 @@ export class VerdantGameEngine {
     if (!this.track || this.planes.length === 0) return;
     this.sound.unlock();
     this.resetInputs();
+    this.clearParticles();
+    this.clearSplashRings();
     this.camGlideX = 0;
     this.camGlideY = 0;
     const player = this.planes[0];
@@ -798,6 +996,8 @@ export class VerdantGameEngine {
 
   public returnToTitle(): void {
     this.phase = 'title';
+    this.clearParticles();
+    this.clearSplashRings();
     this.camGlideX = 0;
     this.camGlideY = 0;
     this.crashReason = null;
@@ -829,6 +1029,73 @@ export class VerdantGameEngine {
     this.eventBannerTimer = duration;
   }
 
+  private clearParticles(): void {
+    let hadAny = false;
+    for (let i = 0; i < this.particles.length; i++) {
+      if (this.particles[i].active) {
+        this.particles[i].active = false;
+        hadAny = true;
+      }
+      _dummy.position.set(0, -200, 0);
+      _dummy.scale.setScalar(0);
+      _dummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    if (hadAny) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private clearSplashRings(): void {
+    for (const r of this.splashRings) {
+      r.active = false;
+      r.age = 0;
+      r.mesh.visible = false;
+      r.mat.opacity = 0;
+    }
+  }
+
+  private triggerSplashRings(x: number, y: number, z: number, colorHex?: number): void {
+    for (let i = 0; i < this.splashRings.length; i++) {
+      const r = this.splashRings[i];
+      r.active = true;
+      r.age = 0;
+      r.mesh.position.set(x, y + i * 0.04, z);
+      r.mesh.scale.setScalar(1.5);
+      r.mesh.visible = true;
+      r.mat.opacity = 0;
+      if (colorHex !== undefined) {
+        r.mat.color.setHex(colorHex);
+      } else {
+        r.mat.color.setHex(i === 0 ? 0xf8fdff : i === 1 ? 0xc8f0ff : 0x7dd3fc);
+      }
+    }
+  }
+
+  private updateSplashRings(dt: number): void {
+    for (const r of this.splashRings) {
+      if (!r.active) continue;
+      r.age += dt;
+      if (r.age < r.delay) continue;
+      const local = r.age - r.delay;
+      if (local >= r.duration) {
+        r.active = false;
+        r.mesh.visible = false;
+        r.mat.opacity = 0;
+        continue;
+      }
+      const t = local / r.duration;
+      // Fast outward rush, smoothly decelerating like a real ocean impact ripple
+      const easeOut = 1 - Math.pow(1 - t, 2.4);
+      const radius = 2.0 + easeOut * r.maxRadius;
+      r.mesh.scale.setScalar(radius);
+      // Fade in quickly then dissipate smoothly across the waves
+      const fadeIn = Math.min(1, t * 7.5);
+      const fadeOut = Math.pow(1 - t, 1.55);
+      r.mat.opacity = r.baseOpacity * fadeIn * fadeOut;
+    }
+  }
+
   private spawnParticle(
     x: number,
     y: number,
@@ -838,7 +1105,9 @@ export class VerdantGameEngine {
     vz: number,
     scale: number,
     life: number,
-    hex: number
+    hex: number,
+    gravity = 0,
+    drag = 0
   ): void {
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
@@ -850,6 +1119,8 @@ export class VerdantGameEngine {
         p.vx = vx;
         p.vy = vy;
         p.vz = vz;
+        p.gravity = gravity;
+        p.drag = drag;
         p.life = life;
         p.maxLife = life;
         p.scale = scale;
@@ -996,23 +1267,135 @@ export class VerdantGameEngine {
         pitchCmd = THREE.MathUtils.clamp(pitchCmd + desiredPitchCmd * pitchAssistWeight, -1, 1);
       }
     } else if (this.phase === 'racing' && ring) {
-      // Smooth AI pilot (also flies player gracefully after finishing)
-      const tx = ring.position.x + (p.isPlayer ? 0 : p.aiLatOffset);
-      const ty = ring.position.y + (p.isPlayer ? 0 : p.aiAltOffset);
-      const tz = ring.position.z;
+      // Autonomous smart AI pilot (zero player-mirroring / zero rubber-banding!)
+      const totalRings = this.track.rings.length;
+      const ringAfter = this.track.rings[(p.nextRingIndex + 1) % totalRings];
+      const toRingX = ring.position.x - p.x;
+      const toRingZ = ring.position.z - p.z;
+      const distToRing = Math.hypot(toRingX, toRingZ);
+
+      // Compute perpendicular racing line axis & upcoming corner curvature
+      const tanX = ring.tangent.x;
+      const tanZ = ring.tangent.z;
+      const rightX = tanZ;
+      const rightZ = -tanX;
+
+      let apexBias = 0;
+      let nextTurnAngle = 0;
+      if (ringAfter) {
+        const afterX = ringAfter.position.x - ring.position.x;
+        const afterZ = ringAfter.position.z - ring.position.z;
+        const afterHeading = Math.atan2(-afterX, -afterZ);
+        const curHeadingToRing = Math.atan2(-toRingX, -toRingZ);
+        nextTurnAngle = afterHeading - curHeadingToRing;
+        while (nextTurnAngle > Math.PI) nextTurnAngle -= Math.PI * 2;
+        while (nextTurnAngle < -Math.PI) nextTurnAngle += Math.PI * 2;
+        // Lean slightly toward the inside apex of the next corner for faster exit
+        apexBias = THREE.MathUtils.clamp(-nextTurnAngle * 3.2, -5.0, 5.0);
+      }
+
+      if (!p.isPlayer) {
+        p.aiDecisionTimer -= dt;
+        if (p.aiDecisionTimer <= 0) {
+          p.aiDecisionTimer = 0.9 + Math.random() * 1.3;
+          p.aiWanderOffset = (Math.random() - 0.5) * 4.5;
+        }
+      }
+
+      // Dynamic overtaking dodge if another aircraft is directly ahead on our flight line
+      let dodgeLat = 0;
+      let dodgeAlt = 0;
+      if (!p.isPlayer) {
+        const myFwdX = -Math.sin(p.heading);
+        const myFwdZ = -Math.cos(p.heading);
+        const myRightX = Math.cos(p.heading);
+        const myRightZ = -Math.sin(p.heading);
+        for (const other of this.planes) {
+          if (other === p || other.crashed) continue;
+          const odx = other.x - p.x;
+          const odz = other.z - p.z;
+          const forwardProj = odx * myFwdX + odz * myFwdZ;
+          if (forwardProj > 4 && forwardProj < 28) {
+            const sideProj = odx * myRightX + odz * myRightZ;
+            const vertGap = other.y - p.y;
+            if (Math.abs(sideProj) < 6.5 && Math.abs(vertGap) < 5.0) {
+              dodgeLat += sideProj >= 0 ? -5.2 : 5.2;
+              dodgeAlt += vertGap >= 0 ? -2.2 : 2.6;
+            }
+          }
+        }
+      }
+
+      // Opportunistic orb-seeking when an energy orb lies near our path ahead
+      let orbPullX = 0;
+      let orbPullY = 0;
+      let orbPullZ = 0;
+      if (!p.isPlayer && p.boostCharge < 82 && distToRing > 24) {
+        const myFwdX = -Math.sin(p.heading);
+        const myFwdZ = -Math.cos(p.heading);
+        let bestOrbDist = 42 * 42;
+        for (const orb of this.track.orbs) {
+          if (orb.collected) continue;
+          const odx = orb.position.x - p.x;
+          const ody = orb.position.y - p.y;
+          const odz = orb.position.z - p.z;
+          const dSq = odx * odx + odz * odz;
+          if (dSq < bestOrbDist && odx * myFwdX + odz * myFwdZ > 12) {
+            const latCheck = Math.abs(odx * (-myFwdZ) + odz * myFwdX);
+            if (latCheck < 14 && Math.abs(ody) < 10) {
+              bestOrbDist = dSq;
+              orbPullX = odx * 0.35;
+              orbPullY = ody * 0.35;
+              orbPullZ = odz * 0.35;
+            }
+          }
+        }
+      }
+
+      const latLine = p.isPlayer ? 0 : p.aiLatOffset * 0.75 + p.aiWanderOffset + apexBias + dodgeLat;
+      const maxOffset = Math.max(4.0, ring.radius * 0.52);
+      const clampedLat = THREE.MathUtils.clamp(latLine, -maxOffset, maxOffset);
+
+      const tx = ring.position.x + rightX * clampedLat + orbPullX;
+      const ty = ring.position.y + (p.isPlayer ? 0 : p.aiAltOffset + dodgeAlt) + orbPullY;
+      const tz = ring.position.z + rightZ * clampedLat + orbPullZ;
+
       const desiredHeading = Math.atan2(-(tx - p.x), -(tz - p.z));
       let diff = desiredHeading - p.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
 
-      steerX = THREE.MathUtils.clamp(diff * 2.0, -1, 1);
-      pitchCmd = THREE.MathUtils.clamp((ty - p.y) * 0.08, -0.75, 0.75);
+      steerX = THREE.MathUtils.clamp(diff * 2.1, -1, 1);
 
-      const player = this.planes[0];
-      if (!p.isPlayer && player && !player.finished) {
-        const gap = player.totalProgress - p.totalProgress;
-        speedMult = THREE.MathUtils.clamp(p.aiSkill + gap * 0.45, 0.72, 1.16);
-        if (Math.abs(diff) < 0.35 && p.boostCharge > 55 && p.boostCooldown <= 0 && Math.random() < dt * 0.55) {
+      // Terrain & liquid lookahead safety so AI swoops gracefully over ridges & waves
+      const myFwdX = -Math.sin(p.heading);
+      const myFwdZ = -Math.cos(p.heading);
+      const aheadWave = this.sampleWaveHeight(p.x + myFwdX * 26, p.z + myFwdZ * 26, this.simTime);
+      const aheadGround1 = this.track.sampleMountainHeightAt(p.x + myFwdX * 22, p.z + myFwdZ * 22);
+      const aheadGround2 = this.track.sampleMountainHeightAt(p.x + myFwdX * 48, p.z + myFwdZ * 48);
+      const minSafeAlt = Math.max(aheadWave + 5.8, aheadGround1 + 8.5, aheadGround2 + 8.5);
+      const targetAlt = Math.max(ty, minSafeAlt);
+
+      pitchCmd = THREE.MathUtils.clamp((targetAlt - p.y) * 0.095, -0.75, 0.82);
+
+      if (!p.isPlayer) {
+        // Purely track-driven independent throttle & tactical boost decisions (never coupled to player boost/gap)
+        const sharpTurn = Math.max(0, Math.abs(diff) - 0.25);
+        const cornerBrake = THREE.MathUtils.clamp(1.0 - sharpTurn * 0.18, 0.84, 1.0);
+        const paceRhythm = 1.0 + Math.sin(this.simTime * 0.42 + p.aiPhaseSeed) * 0.045;
+        speedMult = THREE.MathUtils.clamp(p.aiSkill * cornerBrake * paceRhythm, 0.72, 1.12);
+
+        const openStraightExit = Math.abs(nextTurnAngle) < 0.58 && distToRing > 26;
+        const overtakingPush = dodgeLat !== 0 && Math.abs(diff) < 0.35;
+        const boostThreshold = 46 + ((p.aiPhaseSeed * 17) % 24);
+        if (
+          Math.abs(diff) < 0.22 &&
+          (openStraightExit || overtakingPush) &&
+          p.boostCharge >= boostThreshold &&
+          p.boostCooldown <= 0 &&
+          p.aiDecisionTimer < 0.35 &&
+          Math.random() < dt * 1.4
+        ) {
           wantBoost = true;
         }
       }
@@ -1299,18 +1682,23 @@ export class VerdantGameEngine {
         this.spawnParticle(_tipL.x, _tipL.y, _tipL.z, 0, 0.3, 0, 0.65, 0.42, col);
         this.spawnParticle(_tipR.x, _tipR.y, _tipR.z, 0, 0.3, 0, 0.65, 0.42, col);
       }
-      if (p.isSkimmingWater && Math.random() < 0.75) {
-        this.spawnParticle(
-          p.x + (Math.random() - 0.5) * 3.8,
-          0.9,
-          p.z + (Math.random() - 0.5) * 3.8,
-          (Math.random() - 0.5) * 6,
-          2.2 + Math.random() * 4.5,
-          (Math.random() - 0.5) * 6,
-          1.25,
-          0.52,
-          0xe6f8fc
-        );
+      if (p.isSkimmingWater && Math.random() < 0.85) {
+        const waveY = this.sampleWaveHeight(p.x, p.z, this.simTime);
+        for (let s = 0; s < 2; s++) {
+          this.spawnParticle(
+            p.x + (Math.random() - 0.5) * 4.4,
+            waveY + 0.45,
+            p.z + (Math.random() - 0.5) * 4.4,
+            (Math.random() - 0.5) * 10,
+            4.2 + Math.random() * 6.5,
+            (Math.random() - 0.5) * 10,
+            1.15 + Math.random() * 0.65,
+            0.55 + Math.random() * 0.25,
+            s === 0 ? 0xf2fcff : 0xbcebff,
+            24,
+            0.5
+          );
+        }
       }
     }
   }
@@ -1383,17 +1771,23 @@ export class VerdantGameEngine {
     });
   }
 
-  /** Matches vertex-shader wave height in shaders.ts so water crashes trigger exactly on the visible surface. */
+  /** Matches Gerstner vertex-shader wave height in shaders.ts so water skims & crashes align accurately. */
   private sampleWaveHeight(x: number, z: number, t: number): number {
+    const evalGerstnerY = (dx: number, dz: number, wavelength: number, steepness: number, speed: number) => {
+      const len = Math.hypot(dx, dz) || 1;
+      const k = (Math.PI * 2) / wavelength;
+      const amp = steepness / k;
+      return amp * Math.sin(k * ((dx / len) * x + (dz / len) * z) + speed * t);
+    };
     let w =
-      Math.sin(x * 0.082 + z * 0.064 + t * 1.38) * 0.68 +
-      Math.sin(-x * 0.056 + z * 0.118 + t * 1.72) * 0.46 +
-      Math.sin(x * 0.148 - z * 0.095 + t * 2.18) * 0.28 +
-      Math.sin(-x * 0.205 - z * 0.152 + t * 2.86) * 0.16;
+      evalGerstnerY(0.84, 0.54, 76.0, 0.095, 1.42) +
+      evalGerstnerY(-0.46, 0.89, 52.0, 0.085, 1.78) +
+      evalGerstnerY(0.78, -0.62, 34.0, 0.072, 2.24) +
+      evalGerstnerY(-0.81, -0.58, 23.0, 0.056, 2.86);
     if (this.settings.waterQuality === 'ultra') {
       w +=
-        Math.sin(x * 0.32 + z * 0.21 + t * 3.55) * 0.09 +
-        Math.sin(-x * 0.44 + z * 0.3 + t * 4.35) * 0.05;
+        evalGerstnerY(0.32, 0.95, 14.5, 0.048, 3.65) +
+        evalGerstnerY(-0.92, 0.39, 10.2, 0.036, 4.45);
     }
     return w;
   }
@@ -1417,55 +1811,125 @@ export class VerdantGameEngine {
     player.rig.contactShadow.visible = false;
     player.rig.nameTag.visible = false;
 
-    const count = 42;
-    for (let k = 0; k < count; k++) {
-      const col =
-        reason === 'water'
-          ? k % 3 === 0
-            ? 0xf4fcff
-            : k % 3 === 1
-            ? 0x7dd3fc
-            : 0xf97316
-          : reason === 'acid'
-          ? k % 3 === 0
-            ? 0xd9ff73
-            : k % 3 === 1
-            ? 0x4eff36
-            : 0xfacc15
-          : reason === 'ice'
-          ? k % 3 === 0
-            ? 0xf0fbff
-            : k % 3 === 1
-            ? 0x67e8f9
-            : 0x38bdf8
-          : reason === 'cyber'
-          ? k % 3 === 0
-            ? 0x22d3ee
-            : k % 3 === 1
-            ? 0xf472b6
-            : 0xffffff
-          : reason === 'lava'
-          ? k % 3 === 0
-            ? 0xffe066
-            : k % 3 === 1
-            ? 0xff5514
-            : 0xdc2626
-          : k % 3 === 0
-          ? 0xfef08a
-          : k % 3 === 1
-          ? 0xf97316
-          : 0xef4444;
-      this.spawnParticle(
-        player.x + (Math.random() - 0.5) * 2.5,
-        Math.max(0.8, player.y),
-        player.z + (Math.random() - 0.5) * 2.5,
-        (Math.random() - 0.5) * 38,
-        4 + Math.random() * 26,
-        (Math.random() - 0.5) * 38,
-        1.8 + Math.random() * 1.4,
-        0.65 + Math.random() * 0.45,
-        col
+    const impactWaveY = this.sampleWaveHeight(player.x, player.z, this.simTime);
+
+    if (reason === 'water' || reason === 'ice') {
+      // Dramatic realistic multi-layer water splash: expanding foam ripples + outward crown + tall central geyser + sea mist
+      const isIce = reason === 'ice';
+      this.triggerSplashRings(
+        player.x,
+        impactWaveY + 0.42,
+        player.z,
+        isIce ? 0xe0f8ff : undefined
       );
+
+      // 1. Outward splash crown ring (36 droplets shooting radially up & out with gravity)
+      const crownCount = 36;
+      for (let k = 0; k < crownCount; k++) {
+        const ang = (k / crownCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.16;
+        const speedOut = 10 + Math.random() * 14;
+        const col =
+          k % 3 === 0 ? 0xffffff : k % 3 === 1 ? 0xc2ecff : isIce ? 0x67e8f9 : 0x56ccf2;
+        this.spawnParticle(
+          player.x + Math.cos(ang) * (1.2 + Math.random() * 1.4),
+          impactWaveY + 0.8,
+          player.z + Math.sin(ang) * (1.2 + Math.random() * 1.4),
+          Math.cos(ang) * speedOut,
+          18 + Math.random() * 18,
+          Math.sin(ang) * speedOut,
+          1.55 + Math.random() * 1.25,
+          0.95 + Math.random() * 0.48,
+          col,
+          40,
+          0.42
+        );
+      }
+
+      // 2. Tall central water geyser plume shooting skyward
+      const plumeCount = 26;
+      for (let k = 0; k < plumeCount; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        const speedOut = Math.random() * 6.5;
+        const col = k % 2 === 0 ? 0xf8fdff : 0xd4f3ff;
+        this.spawnParticle(
+          player.x + Math.cos(ang) * Math.random() * 1.8,
+          impactWaveY + 1.0,
+          player.z + Math.sin(ang) * Math.random() * 1.8,
+          Math.cos(ang) * speedOut,
+          26 + Math.random() * 24,
+          Math.sin(ang) * speedOut,
+          1.8 + Math.random() * 1.6,
+          1.05 + Math.random() * 0.55,
+          col,
+          38,
+          0.25
+        );
+      }
+
+      // 3. Soft wide sea-mist foam clouds drifting above the impact
+      const mistCount = 24;
+      for (let k = 0; k < mistCount; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        const speedOut = 6 + Math.random() * 18;
+        const col = k % 3 === 0 ? 0xeefaff : k % 3 === 1 ? 0xbbe8ff : 0x7dd3fc;
+        this.spawnParticle(
+          player.x + Math.cos(ang) * (0.8 + Math.random() * 3.0),
+          impactWaveY + 1.2 + Math.random() * 1.8,
+          player.z + Math.sin(ang) * (0.8 + Math.random() * 3.0),
+          Math.cos(ang) * speedOut,
+          7 + Math.random() * 12,
+          Math.sin(ang) * speedOut,
+          2.6 + Math.random() * 1.8,
+          1.05 + Math.random() * 0.5,
+          col,
+          11,
+          1.15
+        );
+      }
+    } else {
+      if (reason === 'acid') {
+        this.triggerSplashRings(player.x, impactWaveY + 0.42, player.z, 0x9eff47);
+      }
+      const count = 46;
+      for (let k = 0; k < count; k++) {
+        const col =
+          reason === 'acid'
+            ? k % 3 === 0
+              ? 0xd9ff73
+              : k % 3 === 1
+              ? 0x4eff36
+              : 0xfacc15
+            : reason === 'cyber'
+            ? k % 3 === 0
+              ? 0x22d3ee
+              : k % 3 === 1
+              ? 0xf472b6
+              : 0xffffff
+            : reason === 'lava'
+            ? k % 3 === 0
+              ? 0xffe066
+              : k % 3 === 1
+              ? 0xff5514
+              : 0xdc2626
+            : k % 3 === 0
+            ? 0xfef08a
+            : k % 3 === 1
+            ? 0xf97316
+            : 0xef4444;
+        this.spawnParticle(
+          player.x + (Math.random() - 0.5) * 2.5,
+          Math.max(0.8, player.y),
+          player.z + (Math.random() - 0.5) * 2.5,
+          (Math.random() - 0.5) * 38,
+          4 + Math.random() * 26,
+          (Math.random() - 0.5) * 38,
+          1.8 + Math.random() * 1.4,
+          0.65 + Math.random() * 0.45,
+          col,
+          reason === 'acid' ? 28 : 14,
+          0.35
+        );
+      }
     }
     this.emitHud();
   }
@@ -1477,7 +1941,7 @@ export class VerdantGameEngine {
       if (!p.active) continue;
       dirty = true;
       p.life -= dt;
-      if (p.life <= 0) {
+      if (p.life <= 0 || (p.gravity > 12 && p.y < -1.8 && p.vy < 0)) {
         p.active = false;
         _dummy.position.set(0, -200, 0);
         _dummy.scale.setScalar(0);
@@ -1485,13 +1949,20 @@ export class VerdantGameEngine {
         this.particleMesh.setMatrixAt(i, _dummy.matrix);
         continue;
       }
+      if (p.drag > 0) {
+        const damp = Math.max(0, 1 - p.drag * dt);
+        p.vx *= damp;
+        p.vz *= damp;
+      }
+      p.vy -= p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       const ratio = p.life / p.maxLife;
+      const env = ratio > 0.85 ? 0.65 + (1 - ratio) * 2.3 : Math.min(1, ratio * 1.45);
       _dummy.position.set(p.x, p.y, p.z);
       _dummy.rotation.set(this.simTime * 3 + i, this.simTime * 2, 0);
-      _dummy.scale.setScalar(p.scale * ratio);
+      _dummy.scale.setScalar(p.scale * env);
       _dummy.updateMatrix();
       this.particleMesh.setMatrixAt(i, _dummy.matrix);
       this.particleMesh.setColorAt(i, p.color);
@@ -1804,7 +2275,9 @@ export class VerdantGameEngine {
         p.rig.nameTag.position.y = THREE.MathUtils.clamp(2.8 + dist * 0.015, 2.9, 6.2);
       }
 
+      this.updateAmbientPlanes(dt);
       this.updateParticles(dt);
+      this.updateSplashRings(dt);
 
       this.updateCamera(dt);
       this.env?.update(dt, this.simTime, this.camera.position);
@@ -1835,6 +2308,8 @@ export class VerdantGameEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
+    window.removeEventListener('resize', this.resizeHandler);
+    document.removeEventListener('fullscreenchange', this.resizeHandler);
     window.removeEventListener('keydown', this.keyDownHandler);
     window.removeEventListener('keyup', this.keyUpHandler);
     window.removeEventListener('blur', this.blurHandler);
@@ -1848,6 +2323,11 @@ export class VerdantGameEngine {
     this.jetSkinMaps.bumpMap.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.splashRingGeo.dispose();
+    for (const r of this.splashRings) {
+      this.scene.remove(r.mesh);
+      r.mat.dispose();
+    }
     this.sound.dispose();
     this.gfx.dispose();
   }

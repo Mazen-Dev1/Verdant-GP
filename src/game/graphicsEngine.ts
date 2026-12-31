@@ -34,6 +34,7 @@ export class GraphicsEngine {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly isSoftwareGl: boolean;
+  public readonly isWebGL2: boolean;
   public readonly maxAnisotropy: number;
 
   public readonly sunLight: THREE.DirectionalLight;
@@ -55,7 +56,8 @@ export class GraphicsEngine {
 
     this.isSoftwareGl = (() => {
       try {
-        const gl = document.createElement('canvas').getContext('webgl2');
+        const probe = document.createElement('canvas');
+        const gl = probe.getContext('webgl2') || probe.getContext('webgl');
         if (!gl) return true;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -67,10 +69,31 @@ export class GraphicsEngine {
       }
     })();
 
+    // Prefer dedicated WebGL2 hardware-accelerated context for full modern PBR, MSAA & HalfFloat post-processing
+    const canvas = document.createElement('canvas');
+    let gl2: WebGL2RenderingContext | null = null;
+    try {
+      gl2 = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: !this.isSoftwareGl,
+        depth: true,
+        stencil: false,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: false,
+      }) as WebGL2RenderingContext | null;
+    } catch {
+      gl2 = null;
+    }
+
     this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      context: gl2 ?? undefined,
+      alpha: false,
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
+      stencil: false,
     });
+    this.isWebGL2 = this.renderer.capabilities.isWebGL2;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -117,15 +140,17 @@ export class GraphicsEngine {
     this.rimLight.position.set(-125, 58, 125);
     this.scene.add(this.rimLight);
 
-    // Proven fast GPU post-processing pipeline with MSAA render target
+    // WebGL2 MSAA HalfFloat post-processing (2x MSAA on mobile tile GPUs, 4x MSAA on desktop)
     if (!this.isSoftwareGl) {
       const pr = this.computePixelRatio();
+      const isCompactScreen = Math.min(window.innerWidth, window.innerHeight) < 720;
+      const msaaSamples = this.isWebGL2 ? (isCompactScreen ? 2 : 4) : 0;
       const rt = new THREE.WebGLRenderTarget(
         Math.max(1, Math.floor(width * pr)),
         Math.max(1, Math.floor(height * pr)),
         {
           type: THREE.HalfFloatType,
-          samples: this.renderer.capabilities.isWebGL2 ? 4 : 0,
+          samples: msaaSamples,
         }
       );
       this.composer = new EffectComposer(this.renderer, rt);

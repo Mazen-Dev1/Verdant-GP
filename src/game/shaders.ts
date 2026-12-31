@@ -26,59 +26,237 @@ function valueNoise2D(x: number, z: number): number {
 }
 
 /**
- * Derivative-weighted ridged fBM approximating hydraulic/thermal erosion:
- * steep slopes carve sharp alpine gullies while ridge spines remain crisp.
+ * Quintic Hermite value noise returning [value, dValue/dx, dValue/dz] analytically
+ * (zero finite-difference jitter, smooth C2 slopes for true hydraulic erosion flow vectors).
  */
-export function sampleErosionNoise(x: number, z: number): number {
-  let sum = 0;
-  let amp = 0.56;
-  let freq = 0.0092;
+function valueNoiseDeriv2D(x: number, z: number): [number, number, number] {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+
+  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  const uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+  const dux = 30 * fx * fx * (fx * (fx - 2) + 1);
+  const duz = 30 * fz * fz * (fz * (fz - 2) + 1);
+
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+
+  const k1 = b - a;
+  const k2 = c - a;
+  const k3 = a - b - c + d;
+
+  return [
+    a + k1 * ux + k2 * uz + k3 * ux * uz,
+    dux * (k1 + k3 * uz),
+    duz * (k2 + k3 * ux),
+  ];
+}
+
+/**
+ * Computes a branching dendritic erosion-channel cell wave oriented strictly
+ * perpendicular to the local downhill terrain gradient (Clay John / RuneVision style).
+ */
+function directionalErosionWave(
+  x: number,
+  z: number,
+  flowX: number,
+  flowZ: number,
+  freq: number,
+  seed: number
+): [number, number] {
+  // Perpendicular to downhill gradient = contour direction where gullies oscillate
+  const u = (x * -flowZ + z * flowX) * freq + seed;
+  const v = (x * flowX + z * flowZ) * freq * 0.42;
+  const [warp, dwx, dwz] = valueNoiseDeriv2D(x * freq * 0.55 + seed, z * freq * 0.55 - seed);
+  const phase = u * Math.PI + (warp - 0.5) * 3.1 + Math.sin(v * 1.45) * 0.45;
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  // Crisp V-shaped carved ravine cross-section (sharp trough, rounded ridge shoulder)
+  const ridge = Math.abs(s);
+  const gully = 1.0 - Math.pow(ridge, 0.72);
+  // Return [carveDepth (0..1), ridgeShoulder (-1..1)]
+  return [gully, c * (0.6 + 0.4 * Math.abs(dwx - dwz))];
+}
+
+export interface ErosionSample {
+  /** Final eroded elevation factor (roughly 0..1.18) */
+  height: number;
+  /** Carved hydraulic rainwater gully depth (0..1) */
+  gully: number;
+  /** Exposed wind-scoured sharp ridge spine mask (0..1) */
+  ridge: number;
+  /** Alluvial scree/sediment fan deposition mask (0..1) */
+  deposit: number;
+}
+
+/**
+ * True Analytical-Gradient Hydraulic & Thermal Erosion Noise:
+ * 1) Builds domain-warped tectonic massifs with exact analytical slope gradients (dx, dz).
+ * 2) Carves multi-octave dendritic rainwater gullies rotated strictly downhill along (dx, dz).
+ * 3) Computes exposed ridge arête spines & concave lower-slope alluvial sediment fans.
+ */
+export function sampleErosionData(x: number, z: number): ErosionSample {
+  // Tectonic domain warp for organic curved alpine mountain chains
+  const [wxRaw] = valueNoiseDeriv2D(x * 0.0042 + 13.7, z * 0.0042 - 7.3);
+  const [wzRaw] = valueNoiseDeriv2D(x * 0.0042 - 21.4, z * 0.0042 + 19.1);
+  let sx = x + (wxRaw - 0.5) * 68.0;
+  let sz = z + (wzRaw - 0.5) * 68.0;
+
+  // Primary tectonic fold spine (aligns major mountain massifs into connected ridge arcs)
+  const [spineRaw, spDx, spDz] = valueNoiseDeriv2D(sx * 0.0052 + 4.1, sz * 0.0052 - 3.6);
+  const spineSign = spineRaw * 2.0 - 1.0 >= 0 ? -1 : 1;
+  const spineAbs = 1.0 - Math.abs(spineRaw * 2.0 - 1.0);
+  const spineFold = Math.pow(spineAbs, 1.48);
+  const spineDerivScale = 1.48 * Math.pow(Math.max(0.001, spineAbs), 0.48) * 2.0 * 0.0052 * spineSign;
+
+  let hSum = 0;
+  let gxAcc = spDx * spineDerivScale * 0.26;
+  let gzAcc = spDz * spineDerivScale * 0.26;
+  let amp = 0.58;
+  let freq = 0.0094;
   let weight = 1.0;
-  let dxAcc = 0;
-  let dzAcc = 0;
-  const eps = 0.35;
 
-  for (let i = 0; i < 6; i++) {
-    const px = x * freq;
-    const pz = z * freq;
-    const n = valueNoise2D(px, pz);
-    const nx = valueNoise2D(px + eps * freq * 12, pz);
-    const nz = valueNoise2D(px, pz + eps * freq * 12);
+  // Accumulate 5 octaves of derivative-weighted ridged tectonic elevation
+  for (let i = 0; i < 5; i++) {
+    const px = sx * freq;
+    const pz = sz * freq;
+    const [n, dnx, dnz] = valueNoiseDeriv2D(px, pz);
 
-    const ridge = 1.0 - Math.abs(n * 2.0 - 1.0);
-    const sharpened = ridge * ridge;
+    const centered = n * 2.0 - 1.0;
+    const rawRidge = 1.0 - Math.abs(centered);
+    const sign = centered >= 0 ? -1 : 1;
+    const pExp = i < 3 ? 1.82 : 1.95;
+    const facet = Math.pow(Math.max(0, rawRidge), pExp);
+    const dFacet = pExp * Math.pow(Math.max(0.001, rawRidge), pExp - 1) * 2.0 * sign * freq;
 
-    const gx = (nx - n) * 4.8;
-    const gz = (nz - n) * 4.8;
-    dxAcc += gx;
-    dzAcc += gz;
-    const erosionMask = 1.0 / (1.0 + (dxAcc * dxAcc + dzAcc * dzAcc) * 0.9);
+    const gradMagSq = gxAcc * gxAcc + gzAcc * gzAcc;
+    const erosionDamper = 1.0 / (1.0 + gradMagSq * 145.0);
 
-    const signal = sharpened * weight * (0.42 + 0.58 * erosionMask);
-    sum += signal * amp;
-    weight = Math.max(0.2, Math.min(1.0, signal * 1.7));
+    const signal = facet * weight * (0.38 + 0.62 * erosionDamper);
+    hSum += signal * amp;
 
-    const rx = x * 0.8 - z * 0.6;
-    const rz = x * 0.6 + z * 0.8;
-    x = rx + 31.7;
-    z = rz - 17.3;
-    freq *= 2.08;
-    amp *= 0.48;
+    // Accumulate exact analytical downhill gradient vector (scaled into world units)
+    const gScale = amp * weight * (0.38 + 0.62 * erosionDamper);
+    gxAcc += dnx * dFacet * gScale;
+    gzAcc += dnz * dFacet * gScale;
+
+    weight = Math.max(0.2, Math.min(1.0, signal * 1.8));
+
+    const rx = sx * 0.8 - sz * 0.6;
+    const rz = sx * 0.6 + sz * 0.8;
+    sx = rx + 31.7;
+    sz = rz - 17.3;
+    freq *= 2.1;
+    amp *= 0.49;
   }
 
-  return sum;
+  const baseHeight = Math.max(0, Math.min(1.18, hSum * 0.88 + spineFold * 0.24));
+
+  // Analytical slope magnitude & normalized downhill drainage vector
+  const slopeMag = Math.hypot(gxAcc, gzAcc);
+  const hasSlope = slopeMag > 1e-4;
+  const flowX = hasSlope ? -gxAcc / slopeMag : 0.707;
+  const flowZ = hasSlope ? -gzAcc / slopeMag : 0.707;
+
+  // Mask so erosion gullies carve strongly on steep flanks (0.14..0.85) without shredding flat valleys or peak tips
+  const slopeMask = Math.min(1, Math.max(0, (slopeMag - 0.0012) / 0.0068));
+  const midAltMask =
+    Math.min(1, Math.max(0, (baseHeight - 0.14) / 0.24)) *
+    (1.0 - 0.35 * Math.min(1, Math.max(0, (baseHeight - 0.82) / 0.32)));
+
+  // 3-octave cascading dendritic rainwater erosion channels aligned strictly downhill!
+  const [g1] = directionalErosionWave(x, z, flowX, flowZ, 0.021, 1.7);
+  const [g2] = directionalErosionWave(x + 19.3, z - 11.7, flowX, flowZ, 0.044, 5.3);
+  const [g3] = directionalErosionWave(x - 7.1, z + 27.4, flowX, flowZ, 0.088, 9.1);
+  const combinedGully = g1 * 0.56 + g2 * 0.29 + g3 * 0.15;
+
+  // Sharp V-cut carving strength (deeper inside primary chutes!)
+  const carveStrength = slopeMask * midAltMask;
+  const carveDepth = Math.pow(combinedGully, 1.25) * 0.135 * carveStrength;
+
+  // Alluvial sediment deposition: washed debris accumulates on gentler concave lower slopes below ravines
+  const depositMask =
+    Math.min(1, Math.max(0, (0.34 - baseHeight) / 0.22)) *
+    Math.min(1, Math.max(0, (baseHeight - 0.06) / 0.14)) *
+    (1.0 - slopeMask * 0.65);
+  const deposit = Math.min(1, Math.max(0, depositMask * (0.45 + g1 * 0.55)));
+
+  // Exposed sharp ridge arête spines (high elevation + low gully carving + crest slope)
+  const ridge = Math.min(
+    1,
+    Math.max(0, (baseHeight - 0.42) * 1.45 * (1.0 - combinedGully * 0.75))
+  );
+
+  // Combine erosion carving + sediment fan buildup + subtle sedimentary rock benching
+  const eroded = Math.max(0, Math.min(1.18, baseHeight - carveDepth + deposit * 0.038));
+  const terraceStep = eroded * 8.0;
+  const stepFrac = terraceStep - Math.floor(terraceStep);
+  const terraced =
+    (Math.floor(terraceStep) + stepFrac * stepFrac * (3 - 2 * stepFrac)) / 8.0;
+  const benchBlend = eroded > 0.22 && eroded < 0.74 ? 0.18 * (1.0 - combinedGully * 0.5) : 0.05;
+
+  return {
+    height: eroded * (1 - benchBlend) + terraced * benchBlend,
+    gully: Math.min(1, Math.max(0, combinedGully * carveStrength)),
+    ridge,
+    deposit,
+  };
+}
+
+/**
+ * Convenience scalar accessor matching the eroded mountain elevation field everywhere in the game.
+ */
+export function sampleErosionNoise(x: number, z: number): number {
+  return sampleErosionData(x, z).height;
+}
+
+/**
+ * High-resolution tileable cellular Voronoi distance edge for realistic angular rock cleavage planes.
+ */
+function tileableRockFracture(wx: number, wy: number, cells: number): number {
+  const gx = wx * cells;
+  const gy = wy * cells;
+  const ix = Math.floor(gx);
+  const iy = Math.floor(gy);
+  let f1 = 99;
+  let f2 = 99;
+
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      const cx = (ix + ox + cells) % cells;
+      const cy = (iy + oy + cells) % cells;
+      const jx = hash2(cx * 1.73 + 3.1, cy * 2.17 + 7.9);
+      const jy = hash2(cx * 2.91 + 11.3, cy * 1.41 + 5.7);
+      const dx = ix + ox + jx - gx;
+      const dy = iy + oy + jy - gy;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < f1) {
+        f2 = f1;
+        f1 = d;
+      } else if (d < f2) {
+        f2 = d;
+      }
+    }
+  }
+  return Math.min(1, (f2 - f1) * 1.85);
 }
 
 /**
  * High-resolution procedural PBR mountain maps:
- * - Albedo detail (rock strata, mineral grain, crevice AO)
- * - Linear roughness map (damp crevices vs matte granite)
- * - Sobel-derived tangent-space normal map for crisp raking-sun relief
+ * - Albedo detail (fractured granite planes, mineral strata, crevice AO)
+ * - Linear roughness map (wet fissure sheen vs matte crystalline granite)
+ * - Sobel-derived tangent-space normal map for crisp raking-sun angular relief
+ * - Linear AO map for recessed fracture joints
  */
 export function createMountainPBRMaps(maxAnisotropy: number): {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
 } {
   const size = 512;
   const heightField = new Float32Array(size * size);
@@ -101,60 +279,80 @@ export function createMountainPBRMaps(maxAnisotropy: number): {
   const nCtx = normCanvas.getContext('2d')!;
   const nImg = nCtx.createImageData(size, size);
 
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = size;
+  aoCanvas.height = size;
+  const oCtx = aoCanvas.getContext('2d')!;
+  const oImg = oCtx.createImageData(size, size);
+
   for (let y = 0; y < size; y++) {
     const wy = y / size;
     for (let x = 0; x < size; x++) {
       const idx = y * size + x;
       const wx = x / size;
 
-      // Tileable multi-octave alpine granite/limestone fBM + warped strata
+      // Angular cellular rock fracture cleavage planes (tileable!)
+      const fracBig = tileableRockFracture(wx, wy, 7);
+      const fracMid = tileableRockFracture(wx, wy, 14);
+      const crackMask = Math.min(fracBig, 0.55 + fracMid * 0.45);
+
+      // Slightly tilted sedimentary bedding strata planes
+      const warp =
+        Math.sin(wx * Math.PI * 2 * 2 + wy * Math.PI * 2) * 0.35 +
+        Math.cos(wy * Math.PI * 2 * 3 - wx * Math.PI * 2 * 2) * 0.22;
+      const tiltedY = wy + wx * 0.14;
+      const strata =
+        Math.sin((tiltedY * 11.0 + warp) * Math.PI * 2) * 0.32 +
+        Math.sin((tiltedY * 27.0 + warp * 1.4) * Math.PI * 2) * 0.17 +
+        Math.sin((tiltedY * 54.0 - warp * 0.8) * Math.PI * 2) * 0.08;
+
+      // Crisp vertical erosion chutes
+      const fissure = Math.abs(
+        Math.sin((wx * 12.0 + Math.sin(wy * Math.PI * 2 * 3) * 0.28) * Math.PI * 2)
+      );
+      const gully = Math.pow(fissure, 0.5) * 0.34 - 0.18;
+
+      // Multi-scale mineral grain
       const px = wx * 12;
       const py = wy * 12;
-      const warp =
-        Math.sin(wx * Math.PI * 2 * 2 + wy * Math.PI * 2) * 0.45 +
-        Math.cos(wy * Math.PI * 2 * 3 - wx * Math.PI * 2 * 2) * 0.25;
-
-      const strata =
-        Math.sin((wy * 10.0 + warp) * Math.PI * 2) * 0.28 +
-        Math.sin((wy * 26.0 + warp * 1.4) * Math.PI * 2) * 0.16 +
-        Math.sin((wy * 52.0 - warp * 0.8) * Math.PI * 2) * 0.08;
-
-      // Vertical water-carved erosion fissures / couloirs
-      const fissure = Math.abs(
-        Math.sin((wx * 14.0 + Math.sin(wy * Math.PI * 2 * 4) * 0.35) * Math.PI * 2)
-      );
-      const gully = Math.pow(fissure, 0.55) * 0.32 - 0.18;
-
-      // Multi-scale rock grain (value noise)
       const n1 = valueNoise2D(px, py) - 0.5;
-      const n2 = valueNoise2D(px * 2.5 + 17.3, py * 2.5 + 9.1) - 0.5;
-      const n3 = valueNoise2D(px * 5.0 + 41.2, py * 5.0 + 23.7) - 0.5;
-      const grit = (hash2(x, y) - 0.5) * 0.16;
-      const rockNoise = n1 * 0.52 + n2 * 0.30 + n3 * 0.18 + grit;
+      const n2 = valueNoise2D(px * 2.6 + 17.3, py * 2.6 + 9.1) - 0.5;
+      const n3 = valueNoise2D(px * 5.2 + 41.2, py * 5.2 + 23.7) - 0.5;
+      const grit = (hash2(x, y) - 0.5) * 0.18;
+      const rockNoise = n1 * 0.48 + n2 * 0.3 + n3 * 0.22 + grit;
 
-      const h = Math.max(0, Math.min(1, 0.5 + strata * 0.42 + gully * 0.52 + rockNoise * 0.48));
+      const h = Math.max(
+        0,
+        Math.min(1, 0.48 + (crackMask - 0.45) * 0.62 + strata * 0.34 + gully * 0.42 + rockNoise * 0.38)
+      );
       heightField[idx] = h;
 
-      // Rich crevice ambient occlusion + subtle warm/cool mineral variation
-      const ao = 0.52 + h * 0.56;
-      const mineral = n2 * 24 + (strata > 0 ? 10 : -6);
+      // Crevice ambient occlusion deep in angular rock joints
+      const ao = Math.max(0.28, Math.min(1.0, 0.44 + crackMask * 0.42 + h * 0.28));
+      const mineral = n2 * 26 + (strata > 0 ? 12 : -8) + (fracBig < 0.12 ? -18 : 0);
       const pi = idx * 4;
-      aImg.data[pi] = Math.max(0, Math.min(255, Math.floor(204 * ao + mineral)));
-      aImg.data[pi + 1] = Math.max(0, Math.min(255, Math.floor(202 * ao + mineral * 0.55)));
-      aImg.data[pi + 2] = Math.max(0, Math.min(255, Math.floor(200 * ao - mineral * 0.4)));
+      aImg.data[pi] = Math.max(0, Math.min(255, Math.floor(210 * ao + mineral)));
+      aImg.data[pi + 1] = Math.max(0, Math.min(255, Math.floor(206 * ao + mineral * 0.52)));
+      aImg.data[pi + 2] = Math.max(0, Math.min(255, Math.floor(202 * ao - mineral * 0.38)));
       aImg.data[pi + 3] = 255;
 
-      // Matte natural rock roughness (slightly smoother only inside deep damp fissures)
-      const rough = Math.max(175, Math.min(252, Math.floor(242 - (1.0 - h) * 44)));
+      // High-contrast roughness: matte granite (238–252) vs slightly damp crystal facets / fissures (168–205)
+      const rough = Math.max(166, Math.min(252, Math.floor(245 - (1.0 - crackMask) * 46 - (1.0 - h) * 32)));
       rImg.data[pi] = rough;
       rImg.data[pi + 1] = rough;
       rImg.data[pi + 2] = rough;
       rImg.data[pi + 3] = 255;
+
+      const aoByte = Math.round(ao * 255);
+      oImg.data[pi] = aoByte;
+      oImg.data[pi + 1] = aoByte;
+      oImg.data[pi + 2] = aoByte;
+      oImg.data[pi + 3] = 255;
     }
   }
 
-  // Deep Sobel normal relief so raking sunlight sculpts jagged ridges & cliff ledges
-  const strength = 5.6;
+  // Deep Sobel normal relief so raking sunlight carves sharp faceted rock planes
+  const strength = 7.4;
   for (let y = 0; y < size; y++) {
     const yUp = (y - 1 + size) % size;
     const yDn = (y + 1) % size;
@@ -177,12 +375,13 @@ export function createMountainPBRMaps(maxAnisotropy: number): {
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
   nCtx.putImageData(nImg, 0, 0);
+  oCtx.putImageData(oImg, 0, 0);
 
   const configure = (tex: THREE.CanvasTexture, srgb: boolean) => {
     if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(28, 28);
+    tex.repeat.set(24, 24);
     tex.anisotropy = Math.min(8, maxAnisotropy);
     return tex;
   };
@@ -191,7 +390,401 @@ export function createMountainPBRMaps(maxAnisotropy: number): {
     map: configure(new THREE.CanvasTexture(albedoCanvas), true),
     roughnessMap: configure(new THREE.CanvasTexture(roughCanvas), false),
     normalMap: configure(new THREE.CanvasTexture(normCanvas), false),
+    aoMap: configure(new THREE.CanvasTexture(aoCanvas), false),
   };
+}
+
+/**
+ * Procedural furrowed conifer/deciduous bark PBR texture maps (albedo, linear roughness, normal).
+ */
+export function createBarkPBRMaps(maxAnisotropy: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const hField = new Float32Array(size * size);
+
+  const aCanvas = document.createElement('canvas');
+  aCanvas.width = size;
+  aCanvas.height = size;
+  const aCtx = aCanvas.getContext('2d')!;
+  const aImg = aCtx.createImageData(size, size);
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
+
+  const nCanvas = document.createElement('canvas');
+  nCanvas.width = size;
+  nCanvas.height = size;
+  const nCtx = nCanvas.getContext('2d')!;
+  const nImg = nCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    const wy = y / size;
+    for (let x = 0; x < size; x++) {
+      const wx = x / size;
+      const idx = y * size + x;
+
+      const wobble = Math.sin(wy * Math.PI * 2 * 2 + wx * Math.PI * 2) * 0.14;
+      const furrow =
+        Math.sin((wx * 14.0 + wobble) * Math.PI * 2) * 0.45 +
+        Math.sin((wx * 31.0 - wobble * 1.6) * Math.PI * 2) * 0.25;
+      const flake = valueNoise2D(wx * 18.0, wy * 9.0) - 0.5;
+      const grit = (hash2(x, y) - 0.5) * 0.16;
+      const h = Math.max(0, Math.min(1, 0.5 + furrow * 0.42 + flake * 0.45 + grit));
+      hField[idx] = h;
+
+      const tone = 0.52 + h * 0.62;
+      const pi = idx * 4;
+      aImg.data[pi] = Math.max(0, Math.min(255, Math.floor(215 * tone)));
+      aImg.data[pi + 1] = Math.max(0, Math.min(255, Math.floor(196 * tone)));
+      aImg.data[pi + 2] = Math.max(0, Math.min(255, Math.floor(176 * tone)));
+      aImg.data[pi + 3] = 255;
+
+      const rv = Math.max(205, Math.min(254, Math.floor(248 - (1 - h) * 32)));
+      rImg.data[pi] = rv;
+      rImg.data[pi + 1] = rv;
+      rImg.data[pi + 2] = rv;
+      rImg.data[pi + 3] = 255;
+    }
+  }
+
+  const strength = 4.6;
+  for (let y = 0; y < size; y++) {
+    const yUp = (y - 1 + size) % size;
+    const yDn = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xLt = (x - 1 + size) % size;
+      const xRt = (x + 1) % size;
+      const dX = (hField[y * size + xRt] - hField[y * size + xLt]) * strength;
+      const dY = (hField[yDn * size + x] - hField[yUp * size + x]) * strength;
+      const invLen = 1 / Math.sqrt(dX * dX + dY * dY + 1);
+      const pi = (y * size + x) * 4;
+      nImg.data[pi] = Math.floor((-dX * invLen * 0.5 + 0.5) * 255);
+      nImg.data[pi + 1] = Math.floor((-dY * invLen * 0.5 + 0.5) * 255);
+      nImg.data[pi + 2] = Math.floor((invLen * 0.5 + 0.5) * 255);
+      nImg.data[pi + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  nCtx.putImageData(nImg, 0, 0);
+
+  const setup = (tex: THREE.CanvasTexture, srgb: boolean) => {
+    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 3);
+    tex.anisotropy = Math.min(8, maxAnisotropy);
+    return tex;
+  };
+
+  return {
+    map: setup(new THREE.CanvasTexture(aCanvas), true),
+    roughnessMap: setup(new THREE.CanvasTexture(rCanvas), false),
+    normalMap: setup(new THREE.CanvasTexture(nCanvas), false),
+  };
+}
+
+/**
+ * High-resolution alpha-cutout procedural pine/spruce bough frond texture
+ * with visible woody stem, sub-twigs, and dozens of crisp individual needles.
+ * Uses neutral-white/light-green tones so instance colors tint naturally per biome.
+ */
+export function createPineFrondTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const drawNeedleFan = (
+    ox: number,
+    oy: number,
+    dirAngle: number,
+    len: number,
+    width: number,
+    bright: number
+  ) => {
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(dirAngle);
+    const v = Math.floor(172 + bright * 72);
+    const g = Math.min(255, Math.floor(v * 1.06));
+    const r = Math.min(255, Math.floor(v * 0.88));
+    const b = Math.min(255, Math.floor(v * 0.78));
+    const grad = ctx.createLinearGradient(0, 0, len, 0);
+    grad.addColorStop(0, `rgba(${Math.floor(r * 0.72)}, ${Math.floor(g * 0.76)}, ${Math.floor(b * 0.72)}, 1)`);
+    grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 1)`);
+    grad.addColorStop(1, `rgba(${Math.min(255, r + 26)}, ${Math.min(255, g + 28)}, ${Math.min(255, b + 16)}, 0.96)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, -width * 0.48);
+    ctx.quadraticCurveTo(len * 0.55, -width * 0.65, len, 0);
+    ctx.quadraticCurveTo(len * 0.55, width * 0.65, 0, width * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Central woody stem running from bottom (y=496) toward tip (y=28)
+  ctx.strokeStyle = 'rgba(130, 108, 86, 0.96)';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.5, size * 0.98);
+  ctx.quadraticCurveTo(size * 0.49, size * 0.52, size * 0.5, size * 0.08);
+  ctx.stroke();
+
+  // Staggered lateral pine bough sub-twigs with dense radiating individual needles
+  const twigCount = 13;
+  for (let i = 0; i < twigCount; i++) {
+    const t = i / (twigCount - 1);
+    const yBase = size * (0.91 - t * 0.76);
+    const spanLen = (1.0 - t * 0.62) * (size * 0.41) + 28;
+
+    for (const side of [-1, 1] as const) {
+      const jitter = (hash2(i * 3.1, side * 5.7) - 0.5) * 0.14;
+      const twigAngle = -Math.PI * 0.5 + side * (1.06 - t * 0.46 + jitter);
+      const ex = size * 0.5 + Math.cos(twigAngle) * spanLen;
+      const ey = yBase + Math.sin(twigAngle) * spanLen;
+
+      // Woody sub-twig
+      ctx.strokeStyle = 'rgba(142, 118, 92, 0.94)';
+      ctx.lineWidth = Math.max(3, 7 - t * 4);
+      ctx.beginPath();
+      ctx.moveTo(size * 0.5, yBase);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Radiating individual needle clusters along each twig
+      const nCount = Math.floor(14 - t * 5);
+      for (let k = 0; k < nCount; k++) {
+        const u = k / Math.max(1, nCount - 1);
+        const px = size * 0.5 + (ex - size * 0.5) * u;
+        const py = yBase + (ey - yBase) * u;
+        const nLen = (34 + (1 - u * 0.42) * 32) * (0.78 + hash2(i + k, side + 9) * 0.38);
+        const nWidth = 9.5 + hash2(k, i * 2) * 4.5;
+        const bright = 0.25 + u * 0.55 + t * 0.2;
+        drawNeedleFan(px, py, twigAngle - 0.68, nLen, nWidth, bright * 0.92);
+        drawNeedleFan(px, py, twigAngle + 0.68, nLen, nWidth, bright);
+        if (k % 2 === 0) {
+          drawNeedleFan(px, py, twigAngle + (hash2(k * 7, i) - 0.5) * 0.25, nLen * 0.92, nWidth * 0.95, bright + 0.1);
+        }
+      }
+    }
+  }
+
+  // Crisp radiating apical leader needles at very tip
+  for (let a = -3; a <= 3; a++) {
+    drawNeedleFan(size * 0.5, size * 0.11, -Math.PI * 0.5 + a * 0.26, 48 - Math.abs(a) * 4, 11, 0.92);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * High-resolution alpha-cutout broadleaf botanical foliage spray texture
+ * with visible serrated ovate leaves, central midribs, and woody twigs.
+ */
+export function createBroadLeafTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const drawLeaf = (ox: number, oy: number, ang: number, len: number, width: number, bright: number) => {
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(ang);
+    const v = Math.floor(168 + bright * 78);
+    const r = Math.min(255, Math.floor(v * 0.88));
+    const g = Math.min(255, Math.floor(v * 1.07));
+    const b = Math.min(255, Math.floor(v * 0.78));
+
+    const grad = ctx.createLinearGradient(0, -width * 0.5, len, width * 0.5);
+    grad.addColorStop(0, `rgba(${Math.floor(r * 0.74)}, ${Math.floor(g * 0.76)}, ${Math.floor(b * 0.7)}, 1)`);
+    grad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, 1)`);
+    grad.addColorStop(1, `rgba(${Math.min(255, r + 24)}, ${Math.min(255, g + 26)}, ${Math.min(255, b + 14)}, 1)`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(len * 0.22, -width * 0.65, len * 0.68, -width * 0.58, len, 0);
+    ctx.bezierCurveTo(len * 0.68, width * 0.58, len * 0.22, width * 0.65, 0, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle crisp midrib vein
+    ctx.strokeStyle = `rgba(${Math.min(255, r + 32)}, ${Math.min(255, g + 34)}, ${Math.min(255, b + 20)}, 0.55)`;
+    ctx.lineWidth = Math.max(1.5, len * 0.032);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.06, 0);
+    ctx.lineTo(len * 0.88, 0);
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  // Branching twig skeleton
+  ctx.strokeStyle = 'rgba(130, 102, 74, 0.94)';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.5, size * 0.95);
+  ctx.lineTo(size * 0.5, size * 0.42);
+  ctx.moveTo(size * 0.5, size * 0.68);
+  ctx.lineTo(size * 0.26, size * 0.45);
+  ctx.moveTo(size * 0.5, size * 0.62);
+  ctx.lineTo(size * 0.74, size * 0.4);
+  ctx.stroke();
+
+  // Layered rosette of 34 distinct individual botanical leaves with airy gaps
+  const leafCount = 34;
+  for (let i = 0; i < leafCount; i++) {
+    const u = i / leafCount;
+    const rad = Math.sqrt(hash2(i * 3.7, 1.9)) * (size * 0.34);
+    const phi = hash2(i * 5.3, 8.1) * Math.PI * 2;
+    const cx = size * 0.5 + Math.cos(phi) * rad;
+    const cy = size * 0.48 + Math.sin(phi) * rad * 0.95;
+    const ang = phi + (hash2(i, 4.2) - 0.5) * 0.9;
+    const len = 62 + hash2(i * 2.1, 6.3) * 46;
+    const wid = 34 + hash2(i * 4.4, 3.1) * 24;
+    const bright = 0.25 + (1 - u) * 0.45 + hash2(i, 12.1) * 0.3;
+    drawLeaf(cx, cy, ang, len, wid, Math.min(1, bright));
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Injects realistic coherent world-space gusting wind physics + sunlit leaf translucency
+ * into a PBR MeshStandardMaterial (works for both trunks and instanced foliage cards!).
+ */
+export function applyTreeWindShader(
+  material: THREE.MeshStandardMaterial,
+  options: {
+    mode: 'trunk' | 'foliage';
+    windDir: THREE.Vector2;
+    windStrength: number;
+    sunDir: THREE.Vector3;
+    sunColor: THREE.ColorRepresentation;
+    cacheKey: string;
+  }
+): void {
+  const windDirNorm = options.windDir.clone().normalize();
+  const sunCol = new THREE.Color(options.sunColor);
+
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = { value: 0 };
+    shader.uniforms.uWindDir = { value: windDirNorm };
+    shader.uniforms.uWindStrength = { value: options.windStrength };
+    shader.uniforms.uSunDir = { value: options.sunDir.clone().normalize() };
+    shader.uniforms.uSunTransColor = { value: sunCol };
+    material.userData.shader = shader;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform vec2 uWindDir;
+        uniform float uWindStrength;
+        varying float vLeafTip;
+        varying vec3 vFoliageWorldPos;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec3 instOrigin = vec3(0.0);
+        #ifdef USE_INSTANCING
+          instOrigin = (modelMatrix * instanceMatrix[3]).xyz;
+        #else
+          instOrigin = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        #endif
+        float hNorm = clamp(position.y / 11.2, 0.0, 1.0);
+        float bendFactor = hNorm * hNorm;
+        float radialOut = length(position.xz);
+        float gustPhase = dot(instOrigin.xz, uWindDir) * 0.032;
+        float macroGust = 0.55 + 0.45 * sin(uTime * 1.15 - gustPhase + sin(uTime * 0.42 + instOrigin.z * 0.018) * 1.4);
+        float treeSway = sin(uTime * 1.85 - gustPhase * 1.3 + instOrigin.x * 0.05) * macroGust;
+        float leafFlex = ${
+          options.mode === 'foliage'
+            ? 'clamp(radialOut * 0.34, 0.12, 1.0) * (0.35 + 0.65 * clamp(uv.y, 0.0, 1.0))'
+            : '0.0'
+        };
+        float flutter = ${
+          options.mode === 'foliage'
+            ? 'sin(uTime * 5.8 + instOrigin.x * 0.42 + position.x * 1.9 + position.y * 1.3) * 0.24 * leafFlex * uWindStrength'
+            : '0.0'
+        };
+        float crossFlutter = ${
+          options.mode === 'foliage'
+            ? 'cos(uTime * 4.6 + instOrigin.z * 0.38 + position.z * 1.7) * 0.18 * leafFlex * uWindStrength'
+            : '0.0'
+        };
+        vec2 perpDir = vec2(-uWindDir.y, uWindDir.x);
+        vec2 pushXZ = uWindDir * ((treeSway * 0.92 + macroGust * 0.48) * bendFactor * uWindStrength + flutter)
+                    + perpDir * (sin(uTime * 1.35 + gustPhase * 0.8) * 0.22 * bendFactor * uWindStrength + crossFlutter);
+        vec3 worldWind = vec3(pushXZ.x, -length(pushXZ) * 0.18 * bendFactor, pushXZ.y);
+        #ifdef USE_INSTANCING
+          mat3 instM = mat3(instanceMatrix);
+          float sx2 = max(0.001, dot(instM[0], instM[0]));
+          float sy2 = max(0.001, dot(instM[1], instM[1]));
+          float sz2 = max(0.001, dot(instM[2], instM[2]));
+          transformed += vec3(
+            dot(worldWind, instM[0]) / sx2,
+            dot(worldWind, instM[1]) / sy2,
+            dot(worldWind, instM[2]) / sz2
+          );
+        #else
+          transformed += worldWind;
+        #endif
+        vLeafTip = leafFlex;
+        vec4 fWp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          fWp = instanceMatrix * fWp;
+        #endif
+        vFoliageWorldPos = (modelMatrix * fWp).xyz;`
+      );
+
+    if (options.mode === 'foliage') {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform vec3 uSunDir;
+          uniform vec3 uSunTransColor;
+          varying float vLeafTip;
+          varying vec3 vFoliageWorldPos;`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          // Subtle backlit chlorophyll translucency when sunlight shines through leaves
+          vec3 fViewDir = normalize(cameraPosition - vFoliageWorldPos);
+          float backLit = pow(clamp(dot(fViewDir, -normalize(uSunDir)), 0.0, 1.0), 2.8);
+          reflectedLight.directDiffuse += diffuseColor.rgb * uSunTransColor * backLit * (0.28 + 0.42 * vLeafTip);`
+        );
+    }
+  };
+  material.customProgramCacheKey = () => options.cacheKey;
 }
 
 /**
@@ -315,7 +908,7 @@ export function createWaterDepthTexture(
     for (let ix = 0; ix < resolution; ix++) {
       const wx = ((ix + 0.5) / resolution) * worldSize - half;
       const h = sampleHeightAt(wx, wz);
-      const norm = THREE.MathUtils.clamp((h + 12) / 24, 0, 1);
+      const norm = THREE.MathUtils.clamp((h + 16) / 28, 0, 1);
       const val = Math.round(norm * 255);
       const idx = (iy * resolution + ix) * 4;
       data[idx] = val;
@@ -378,34 +971,70 @@ export function createWaterShaderMaterial(
       varying float vCrest;
       varying float vFogDepth;
 
-      float waveHeight(vec2 p, float t) {
-        float w = 0.0;
-        w += sin(dot(p, vec2(0.082, 0.064)) + t * 1.38) * 0.68;
-        w += sin(dot(p, vec2(-0.056, 0.118)) + t * 1.72) * 0.46;
-        w += sin(dot(p, vec2(0.148, -0.095)) + t * 2.18) * 0.28;
-        w += sin(dot(p, vec2(-0.205, -0.152)) + t * 2.86) * 0.16;
-        if (uUltraWater > 0.5) {
-          w += sin(dot(p, vec2(0.32, 0.21)) + t * 3.55) * 0.09;
-          w += sin(dot(p, vec2(-0.44, 0.30)) + t * 4.35) * 0.05;
-        }
-        return w;
+      // Adds one Trochoidal Gerstner wave component: accumulates displacement and analytical tangent/binormal derivatives
+      void gerstnerWave(
+        vec2 baseXZ,
+        vec2 dir,
+        float wavelength,
+        float steepness,
+        float speed,
+        float t,
+        inout vec3 disp,
+        inout vec3 tangent,
+        inout vec3 binormal,
+        inout float crestAcc
+      ) {
+        vec2 d = normalize(dir);
+        float k = 6.2831853 / wavelength;
+        float amp = steepness / k;
+        float phase = k * dot(d, baseXZ) + speed * t;
+        float s = sin(phase);
+        float c = cos(phase);
+
+        disp.x += d.x * (amp * c);
+        disp.y += amp * s;
+        disp.z += d.y * (amp * c);
+
+        // Analytical partial derivatives wrt base X (tangent) and base Z (binormal)
+        float wa = steepness;
+        tangent.x += -d.x * d.x * (wa * s);
+        tangent.y += d.x * (wa * c);
+        tangent.z += -d.x * d.y * (wa * s);
+
+        binormal.x += -d.x * d.y * (wa * s);
+        binormal.y += d.y * (wa * c);
+        binormal.z += -d.y * d.y * (wa * s);
+
+        crestAcc += smoothstep(0.18, 0.96, s) * amp;
       }
 
       void main() {
         vec4 worldBase = modelMatrix * vec4(position, 1.0);
-        float h = waveHeight(worldBase.xz, uTime);
-        float eps = 0.5;
-        float hx = waveHeight(worldBase.xz + vec2(eps, 0.0), uTime);
-        float hz = waveHeight(worldBase.xz + vec2(0.0, eps), uTime);
+        vec2 p = worldBase.xz;
 
-        vec3 displaced = position;
-        displaced.y += h;
+        vec3 disp = vec3(0.0);
+        vec3 tangent = vec3(1.0, 0.0, 0.0);
+        vec3 binormal = vec3(0.0, 0.0, 1.0);
+        float crestAcc = 0.0;
 
-        vec3 normal = normalize(vec3(h - hx, eps * 0.76, h - hz));
+        // 4 primary rolling ocean swells (matched in engine.ts sampleWaveHeight)
+        gerstnerWave(p, vec2(0.84, 0.54), 76.0, 0.095, 1.42, uTime, disp, tangent, binormal, crestAcc);
+        gerstnerWave(p, vec2(-0.46, 0.89), 52.0, 0.085, 1.78, uTime, disp, tangent, binormal, crestAcc);
+        gerstnerWave(p, vec2(0.78, -0.62), 34.0, 0.072, 2.24, uTime, disp, tangent, binormal, crestAcc);
+        gerstnerWave(p, vec2(-0.81, -0.58), 23.0, 0.056, 2.86, uTime, disp, tangent, binormal, crestAcc);
+
+        if (uUltraWater > 0.5) {
+          // 2 cross-sea wind chop Gerstner wavelets for sharp faceted sunlit wave troughs
+          gerstnerWave(p, vec2(0.32, 0.95), 14.5, 0.048, 3.65, uTime, disp, tangent, binormal, crestAcc);
+          gerstnerWave(p, vec2(-0.92, 0.39), 10.2, 0.036, 4.45, uTime, disp, tangent, binormal, crestAcc);
+        }
+
+        vec3 displaced = position + disp;
+        vec3 normal = normalize(cross(binormal, tangent));
         vec4 wp = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = wp.xyz;
         vNormal = normal;
-        vCrest = smoothstep(0.22, 1.24, h);
+        vCrest = clamp(smoothstep(0.35, 1.85, disp.y + crestAcc * 0.65), 0.0, 1.0);
 
         vec4 mvPos = viewMatrix * wp;
         vFogDepth = -mvPos.z;
@@ -434,8 +1063,11 @@ export function createWaterShaderMaterial(
       varying float vCrest;
       varying float vFogDepth;
 
+      // Precision-safe hash for mobile/desktop WebGL2 (zero sin() precision banding at large world coords)
       float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
       }
 
       float noise(vec2 p) {
@@ -449,25 +1081,39 @@ export function createWaterShaderMaterial(
         );
       }
 
-      float rippleFbm(vec2 p, int octs) {
-        float v = 0.0;
-        float a = 0.54;
-        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 4; i++) {
-          if (i >= octs) break;
-          v += a * noise(p);
-          p = rot * p * 2.08 + vec2(uTime * 0.44, -uTime * 0.34);
-          a *= 0.48;
+      // Distance-filtered analytical ocean & capillary ripples (natural wave shimmer without moiré dots)
+      vec2 capillaryGrad(vec2 p, float t, float dist, bool ultra, bool ultraBoost) {
+        float midFade = exp(-dist * 0.0055);
+        float fineFade = exp(-dist * 0.017);
+        float microFade = exp(-dist * 0.032);
+        vec2 g = vec2(0.0);
+
+        float ph1 = p.x * 0.34 + p.y * 0.22 + t * 1.25;
+        float ph2 = -p.x * 0.27 + p.y * 0.41 - t * 1.52;
+        g += vec2(0.34, 0.22) * cos(ph1) * (0.20 * midFade);
+        g += vec2(-0.27, 0.41) * cos(ph2) * (0.16 * midFade);
+
+        if (ultra) {
+          float ph3 = p.x * 0.72 - p.y * 0.54 + t * 2.05;
+          float ph4 = p.x * 0.49 + p.y * 0.81 - t * 2.38;
+          g += vec2(0.72, -0.54) * cos(ph3) * (0.075 * fineFade);
+          g += vec2(0.49, 0.81) * cos(ph4) * (0.062 * fineFade);
         }
-        return v;
+        if (ultraBoost) {
+          float ph5 = p.x * 1.32 + p.y * 1.08 + t * 2.85;
+          g += vec2(1.32, 1.08) * cos(ph5) * (0.028 * microFade);
+        }
+        return g;
       }
 
+      // Organic non-grid water caustics (no regular checkerboard intersections)
       float causticsPattern(vec2 p, float t) {
-        vec2 p1 = p * 0.38 + vec2(t * 0.30, -t * 0.22);
-        vec2 p2 = p * 0.48 + vec2(-t * 0.25, t * 0.33);
-        float c1 = abs(sin(p1.x + sin(p1.y * 1.45)) * cos(p1.y + cos(p1.x * 1.35)));
-        float c2 = abs(sin(p2.x - cos(p2.y * 1.65)) * cos(p2.y + sin(p2.x * 1.55)));
-        return pow(clamp(1.0 - min(c1, c2), 0.0, 1.0), 3.6);
+        float nWarp = noise(p * 0.12 + vec2(t * 0.11, -t * 0.08)) * 2.2;
+        float w1 = sin(p.x * 0.29 + p.y * 0.17 + nWarp + t * 0.92);
+        float w2 = sin(-p.x * 0.21 + p.y * 0.33 - nWarp * 0.8 - t * 0.76);
+        float w3 = sin(p.x * 0.14 - p.y * 0.26 + nWarp * 0.6 + t * 0.58);
+        float ridge = 1.0 - abs(w1 * 0.45 + w2 * 0.35 + w3 * 0.20);
+        return pow(clamp(ridge, 0.0, 1.0), 4.0);
       }
 
       void main() {
@@ -475,88 +1121,68 @@ export function createWaterShaderMaterial(
         vec3 sunDir = normalize(uSunDir);
 
         vec2 depthUv = clamp((vWorldPos.xz / uWorldSize) + 0.5, 0.0, 1.0);
-        float terrainH = texture2D(uDepthMap, depthUv).r * 24.0 - 12.0;
+        float terrainH = texture2D(uDepthMap, depthUv).r * 28.0 - 16.0;
         float waterDepth = max(0.0, -terrainH);
-        float shallowMask = exp(-waterDepth * 0.32);
+        float shallowMask = exp(-waterDepth * 0.28);
 
-        float distFade = 1.0 / (1.0 + vFogDepth * 0.0062);
-        vec2 rp = vWorldPos.xz * 0.32;
-        int octs = uUltraWater > 0.5 ? 4 : 2;
-        float r0 = rippleFbm(rp, octs);
-        float rx = rippleFbm(rp + vec2(0.18, 0.0), octs);
-        float rz = rippleFbm(rp + vec2(0.0, 0.18), octs);
-        vec2 capGrad = vec2(r0 - rx, r0 - rz) * 1.65;
+        float distFade = exp(-vFogDepth * 0.011);
+        vec2 capGrad = capillaryGrad(vWorldPos.xz, uTime, vFogDepth, uUltraWater > 0.5, uUltraBoost > 0.5);
+        vec3 N = normalize(vNormal + vec3(capGrad.x, 0.0, capGrad.y));
 
-        // Secondary & tertiary capillary micro-wave glints for Ultra Poly ocean realism
-        if (uUltraWater > 0.5) {
-          vec2 rp2 = vWorldPos.xz * 0.68 + vec2(-uTime * 0.52, uTime * 0.39);
-          float g0 = noise(rp2);
-          capGrad += vec2(g0 - noise(rp2 + vec2(0.24, 0.0)), g0 - noise(rp2 + vec2(0.0, 0.24))) * 0.92;
-        }
-        if (uUltraBoost > 0.5) {
-          vec2 rp3 = vWorldPos.xz * 1.65 + vec2(uTime * 0.85, uTime * 0.62);
-          float g1 = noise(rp3);
-          capGrad += vec2(g1 - noise(rp3 + vec2(0.14, 0.0)), g1 - noise(rp3 + vec2(0.0, 0.14))) * 0.88 * distFade;
-        }
-        vec3 N = normalize(vNormal + vec3(capGrad.x, 0.0, capGrad.y) * distFade);
-
-        // Crisp analytic sky-horizon Fresnel reflection with horizon haze blend
+        // Realistic Schlick Fresnel reflection (clear downward window into grass/seabed, natural sky mirror at low angles)
         float NoV = max(dot(viewDir, N), 0.0);
-        float fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 3.85);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - NoV, 4.8);
         vec3 reflDir = reflect(-viewDir, N);
         float reflUp = clamp(reflDir.y, 0.0, 1.0);
         float sunReflDot = max(dot(reflDir, sunDir), 0.0);
-        vec3 skyRefl = mix(uSkyHorizon * 1.05, uSkyZenith, pow(reflUp, 0.52));
-        skyRefl += uSunColor * pow(sunReflDot, 14.0) * (uUltraBoost > 0.5 ? 0.82 : 0.68);
-        // Soft reflected cloud wisps across ocean swells
-        float rCloud = noise(reflDir.xz / (max(0.14, reflDir.y) + 0.2) * 1.6 + vec2(uTime * 0.015, 0.0));
-        skyRefl = mix(skyRefl, uSkyHorizon * 1.2 + uSunColor * 0.18, smoothstep(0.54, 0.85, rCloud) * (uUltraBoost > 0.5 ? 0.38 : 0.30) * reflUp);
+        vec3 skyRefl = mix(uSkyHorizon * 1.04, uSkyZenith, pow(reflUp, 0.52));
+        skyRefl += uSunColor * pow(sunReflDot, 16.0) * (uUltraBoost > 0.5 ? 0.68 : 0.54);
+        float rCloud = noise(reflDir.xz / (max(0.16, reflDir.y) + 0.22) * 1.45 + vec2(uTime * 0.014, 0.0));
+        skyRefl = mix(skyRefl, uSkyHorizon * 1.16 + uSunColor * 0.14, smoothstep(0.54, 0.86, rCloud) * 0.28 * reflUp);
 
-        // Beer-Lambert optical absorption with luminous sunlit shallow turquoise
-        float absorb = exp(-waterDepth * 0.155);
-        vec3 waterTint = mix(uDeepColor * 0.88, uShallowColor * (uUltraBoost > 0.5 ? 1.42 : 1.32), clamp(absorb * 0.92 + vCrest * 0.36, 0.0, 1.0));
+        // Luminous clear coastal Beer-Lambert water absorption so submerged sand & swaying seagrass look lifelike
+        float absorb = exp(-waterDepth * 0.085);
+        vec3 waterTint = mix(uDeepColor * 0.94, uShallowColor * (uUltraBoost > 0.5 ? 1.34 : 1.26), clamp(absorb * 0.92 + vCrest * 0.25, 0.0, 1.0));
 
-        // Dual-layer shallow turquoise caustics
-        if (uUltraWater > 0.5 && shallowMask > 0.04) {
-          float caust = causticsPattern(vWorldPos.xz, uTime) * shallowMask * (0.52 + 0.48 * distFade);
-          waterTint += uSunColor * vec3(0.52, 0.96, 1.0) * caust * (uUltraBoost > 0.5 ? 1.15 : 0.86);
+        // Soft organic underwater light caustics shimmer
+        if (uUltraWater > 0.5 && waterDepth > 0.08) {
+          float caustMask = exp(-waterDepth * 0.11) * (0.25 + 0.75 * distFade);
+          float caust = causticsPattern(vWorldPos.xz, uTime) * caustMask;
+          waterTint += uSunColor * vec3(0.48, 0.94, 0.98) * caust * (uUltraBoost > 0.5 ? 0.48 : 0.36);
         }
 
-        // Subsurface emerald wave scattering
-        float sss = pow(clamp(dot(viewDir, -sunDir + N * 0.45), 0.0, 1.0), 2.6) * (vCrest + 0.24);
-        waterTint += uShallowColor * sss * (uUltraBoost > 0.5 ? 1.28 : 1.05);
+        // Subsurface emerald wave crest glow
+        float sss = pow(clamp(dot(viewDir, -sunDir + N * 0.45), 0.0, 1.0), 2.8) * (vCrest + 0.18);
+        waterTint += uShallowColor * sss * (uUltraBoost > 0.5 ? 0.95 : 0.78);
 
-        vec3 col = mix(waterTint, skyRefl * 1.1, clamp(fresnel * 0.94, 0.0, 0.95));
+        vec3 col = mix(waterTint, skyRefl * 1.04, clamp(fresnel * 0.84, 0.0, 0.88));
 
-        // Crisp multi-lobe solar diamond glitter path + micro-glints
+        // Distance-antialiased solar reflection path (silky satin glisten without speckled firefly dots)
         vec3 H = normalize(sunDir + viewDir);
         float ndh = max(dot(N, H), 0.0);
-        float diamondSpec = pow(ndh, 520.0);
-        float microGlint = pow(ndh, 140.0) * (0.65 + 0.55 * noise(vWorldPos.xz * 2.4 + vec2(uTime * 1.4, -uTime * 1.1)));
-        float ultraSparkle = uUltraBoost > 0.5
-          ? pow(ndh, 240.0) * smoothstep(0.68, 0.95, noise(vWorldPos.xz * 4.5 + vec2(-uTime * 2.1, uTime * 1.7))) * 2.8
-          : 0.0;
-        float midSpec = pow(ndh, 52.0);
-        float broadSpec = pow(ndh, 10.0);
-        col += uSunColor * (diamondSpec * 3.8 + microGlint * 1.15 + ultraSparkle + midSpec * 0.72 + broadSpec * 0.2);
+        float specDist = clamp(vFogDepth * 0.011, 0.0, 1.0);
+        float tightSpecPow = mix(150.0, 26.0, specDist);
+        float tightSpec = pow(ndh, tightSpecPow) * mix(1.05, 0.38, specDist);
+        float midSpec = pow(ndh, 32.0) * 0.42;
+        col += uSunColor * (tightSpec + midSpec);
 
-        // Wind whitecaps + animated shoreline wave-lap foam
-        float fNoise = noise(vWorldPos.xz * 0.44 + vec2(uTime * 0.62, -uTime * 0.38));
-        float fDetail = noise(vWorldPos.xz * 1.32 - vec2(uTime * 0.78, uTime * 0.46));
-        float crestFoam = smoothstep(0.50, 0.84, vCrest * (0.64 + 0.52 * fNoise + 0.28 * fDetail)) * 0.68;
+        // Wind whitecaps + soft organic shoreline wave-lap foam
+        float fNoise = noise(vWorldPos.xz * 0.34 + vec2(uTime * 0.48, -uTime * 0.28));
+        float fNoise2 = noise(vWorldPos.xz * 0.82 - vec2(uTime * 0.32, uTime * 0.24));
+        float foamTex = fNoise * 0.65 + fNoise2 * 0.35;
+        float crestFoam = smoothstep(0.58, 0.88, vCrest * (0.65 + 0.58 * foamTex)) * 0.58;
 
-        float shoreWave = sin(waterDepth * 3.8 - uTime * 2.9 + fNoise * 4.4) * 0.5 + 0.5;
-        float shoreBand = smoothstep(4.0, 0.1, waterDepth);
-        float shoreFoam = shoreBand * (0.38 + 0.62 * shoreWave * smoothstep(0.30, 0.72, fDetail + 0.2));
-        float edgeContact = smoothstep(0.95, 0.0, waterDepth) * 0.82;
-        float totalFoam = clamp(max(crestFoam, max(shoreFoam * 0.9, edgeContact)), 0.0, 0.95);
+        float shoreWave = sin(waterDepth * 3.4 - uTime * 2.6 + foamTex * 4.5) * 0.5 + 0.5;
+        float shoreBand = smoothstep(3.6, 0.08, waterDepth);
+        float shoreFoam = shoreBand * (0.30 + 0.70 * shoreWave * smoothstep(0.28, 0.74, foamTex + 0.14));
+        float edgeContact = smoothstep(0.85, 0.0, waterDepth) * (0.45 + 0.55 * foamTex) * 0.75;
+        float totalFoam = clamp(max(crestFoam, max(shoreFoam * 0.84, edgeContact)), 0.0, 0.92);
 
-        float litFoam = 0.84 + 0.16 * max(dot(N, sunDir), 0.0);
+        float litFoam = 0.86 + 0.14 * max(dot(N, sunDir), 0.0);
         col = mix(col, uFoamColor * litFoam, totalFoam);
 
         // Specialized World Mod Liquids: Lava (1), Toxic Acid (2), Arctic Ice (3), Cyber Grid (4)
         if (uLiquidMode > 0.5 && uLiquidMode < 1.5) {
-          // 1: Molten Volcano Lava — dark basalt crust floating over glowing white-hot magma fissures
           vec2 lp = vWorldPos.xz * 0.09 + vec2(uTime * 0.07, -uTime * 0.045);
           float nA = noise(lp + vec2(sin(lp.y * 1.4), cos(lp.x * 1.3)) * 0.65);
           float nB = noise(lp * 2.4 - vec2(uTime * 0.11, uTime * 0.08));
@@ -569,7 +1195,6 @@ export function createWaterShaderMaterial(
           vec3 moltenCol = mix(vec3(0.95, 0.16, 0.02), vec3(1.0, 0.86, 0.25), clamp(heatCore * 1.25 + shoreMelt * 0.5, 0.0, 1.0));
           col = mix(crustCol, moltenCol * 1.45, totalHeat);
         } else if (uLiquidMode > 1.5 && uLiquidMode < 2.5) {
-          // 2: Toxic Chemical Acid — bubbling chartreuse/emerald chemical soup
           vec2 ap = vWorldPos.xz * 0.14 + vec2(-uTime * 0.09, uTime * 0.06);
           float a1 = noise(ap + vec2(noise(ap * 1.8), 0.0) * 0.8);
           float bubbles = pow(noise(vWorldPos.xz * 0.62 + vec2(uTime * 0.35, -uTime * 0.28)), 3.2);
@@ -579,13 +1204,11 @@ export function createWaterShaderMaterial(
           baseAcid += vec3(0.75, 1.0, 0.25) * clamp(bubbles * 1.6 + shoreAcid * 0.85, 0.0, 1.2);
           col = mix(baseAcid, col * 0.35 + baseAcid * 0.75, 0.38);
         } else if (uLiquidMode > 2.5 && uLiquidMode < 3.5) {
-          // 3: Arctic Glacier Abyss — crystal ice floes + freezing azure shimmer
           float floeNoise = noise(vWorldPos.xz * 0.11 + vec2(uTime * 0.03, 0.0));
           float iceSheet = smoothstep(0.56, 0.78, floeNoise + shallowMask * 0.35);
           vec3 frostCol = vec3(0.86, 0.97, 1.0) * (0.88 + 0.12 * max(dot(N, sunDir), 0.0));
           col = mix(col, frostCol, iceSheet * 0.78);
         } else if (uLiquidMode > 3.5) {
-          // 4: Cyber Neon Grid — dark obsidian mirror with electric cyan/magenta holographic laser grid
           vec2 gUv = abs(fract(vWorldPos.xz * 0.08) - 0.5);
           float line = min(gUv.x, gUv.y);
           float gridGlow = smoothstep(0.055, 0.0, line);
@@ -598,20 +1221,35 @@ export function createWaterShaderMaterial(
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-        float alpha = uLiquidMode > 0.5 && uLiquidMode < 2.5
-          ? 0.98
-          : mix(0.84, 0.98, clamp(waterDepth * 0.28 + fresnel * 0.4, 0.0, 1.0));
+        float alpha;
+        if (uLiquidMode > 0.5 && uLiquidMode < 2.5) {
+          alpha = 0.98;
+        } else if (uLiquidMode > 3.5) {
+          alpha = mix(0.84, 0.97, clamp(fresnel * 0.65, 0.0, 1.0));
+        } else if (uLiquidMode > 2.5) {
+          alpha = mix(0.62, 0.90, clamp(waterDepth * 0.075 + fresnel * 0.45, 0.0, 1.0));
+        } else {
+          // Crystal-clear water: ultra-translucent when looking down into the seabed so grass & sand shine clearly
+          float depthAlpha = clamp(waterDepth * 0.017, 0.0, 0.21);
+          float glanceAlpha = clamp(fresnel * 0.64, 0.0, 0.56);
+          float specAlpha = clamp((tightSpec + midSpec) * 0.25, 0.0, 0.28);
+          alpha = clamp(0.08 + depthAlpha + glanceAlpha + specAlpha, 0.08, 0.80);
+          alpha = max(alpha, totalFoam * 0.95);
+          alpha = mix(alpha, 0.92, clamp(fogFactor * 0.72, 0.0, 0.72));
+        }
         gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
+    depthWrite: biome.surfaceType !== 'water',
     fog: false,
   });
 }
 
 /**
- * Enhances PBR mountain MeshStandardMaterial with geological rock strata,
- * alpine snow OR volcanic magma cracks / chemical veins / cyber contours.
+ * Enhances PBR mountain MeshStandardMaterial with world-space triplanar PBR mapping
+ * (eliminating vertical UV stretching on sheer cliff faces!), true angle-of-repose
+ * alpine rock strata, scree talus aprons, crevice AO, and crisp wet shoreline roughness.
  */
 export function enhanceTerrainMaterial(
   material: THREE.MeshStandardMaterial,
@@ -619,51 +1257,88 @@ export function enhanceTerrainMaterial(
   surfaceType: WorldSurfaceType = 'water'
 ): void {
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = { value: 0 };
+    material.userData.shader = shader;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        attribute vec3 aErosion;
         varying vec3 vTerrainWorldPos;
-        varying vec3 vTerrainWorldNorm;`
+        varying vec3 vTerrainWorldNorm;
+        varying vec3 vErosion;`
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
         vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`
+        vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);
+        vErosion = aErosion;`
       );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uTime;
         varying vec3 vTerrainWorldPos;
-        varying vec3 vTerrainWorldNorm;`
+        varying vec3 vTerrainWorldNorm;
+        varying vec3 vErosion;
+        vec3 triWeights(vec3 n) {
+          vec3 w = pow(abs(n), vec3(4.5));
+          return w / max(0.0001, w.x + w.y + w.z);
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec3 tW = triWeights(vTerrainWorldNorm);
+          float triScale = 0.0175;
+          vec3 wpTri = vTerrainWorldPos * triScale;
+          vec3 texX = texture2D(map, wpTri.zy).rgb;
+          vec3 texY = texture2D(map, wpTri.xz).rgb;
+          vec3 texZ = texture2D(map, wpTri.xy).rgb;
+          vec3 triAlbedo = texX * tW.x + texY * tW.y + texZ * tW.z;
+          // Second rotated macro octave prevents visible tiling across vast mountain walls
+          float macroScale = 0.0046;
+          vec3 macroCol = texture2D(map, vTerrainWorldPos.xz * macroScale + 0.37).rgb * tW.y
+                        + texture2D(map, vTerrainWorldPos.zy * macroScale + 0.19).rgb * tW.x
+                        + texture2D(map, vTerrainWorldPos.xy * macroScale + 0.61).rgb * tW.z;
+          diffuseColor.rgb *= mix(triAlbedo, macroCol, 0.32);
+        #endif`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         vec3 wp = vTerrainWorldPos;
-        float steepness = 1.0 - clamp(vTerrainWorldNorm.y, 0.0, 1.0);
+        vec3 wN = normalize(vTerrainWorldNorm);
+        float slopeCos = clamp(wN.y, 0.0, 1.0);
+        float steepness = 1.0 - slopeCos;
 
-        float warp = sin(wp.x * 0.045 + wp.z * 0.038) * 3.8 + sin(wp.x * 0.11 - wp.z * 0.09) * 1.4;
-        float strataA = sin((wp.y + warp) * 0.55);
-        float strataB = sin((wp.y + warp * 0.7) * 1.85);
-        float strataC = sin((wp.y - warp * 0.5) * 4.4);
-        float cliffBands = (strataA * 0.55 + strataB * 0.30 + strataC * 0.15);
+        // Geological tilted strata & fault fractures driven by real cliff angles
+        float faultWarp = sin(wp.x * 0.036 + wp.z * 0.029) * 4.4 + sin(wp.x * 0.092 - wp.z * 0.081) * 1.9;
+        float tiltedHeight = wp.y + wp.x * 0.11 - wp.z * 0.07 + faultWarp;
+        float strataA = sin(tiltedHeight * 0.48);
+        float strataB = sin(tiltedHeight * 1.65);
+        float strataC = sin(tiltedHeight * 3.9);
+        float cliffBands = strataA * 0.54 + strataB * 0.30 + strataC * 0.16;
 
-        float gully = sin(wp.x * 0.24 + wp.z * 0.21 + sin(wp.y * 0.14) * 1.6);
-        float microRock = sin(wp.x * 0.92 + wp.y * 1.15) * cos(wp.z * 0.88 - wp.y * 0.74);
-        float microGranite = ${ultraBoost ? 'sin(wp.x * 3.1 + wp.z * 2.7) * cos(wp.y * 3.4 - wp.x * 1.9)' : '0.0'};
+        float gully = sin(wp.x * 0.21 + wp.z * 0.19 + sin(wp.y * 0.12) * 1.8);
+        float microRock = sin(wp.x * 0.85 + wp.y * 1.08) * cos(wp.z * 0.82 - wp.y * 0.68);
+        float microGranite = ${ultraBoost ? 'sin(wp.x * 2.9 + wp.z * 2.4) * cos(wp.y * 3.1 - wp.x * 1.7)' : '0.0'};
+
+        // Real-world triplanar crevice rock detail darkening in steep gullies
+        float rockAngleDark = smoothstep(0.22, 0.72, steepness);
 
         ${
           surfaceType === 'lava'
             ? `
         // Dark volcanic basalt + scorched obsidian cliffs + glowing caldera magma fissures
-        vec3 basaltDark = vec3(0.11, 0.08, 0.08);
-        vec3 volcanicAsh = vec3(0.24, 0.16, 0.13);
+        vec3 basaltDark = vec3(0.09, 0.07, 0.07);
+        vec3 volcanicAsh = vec3(0.24, 0.16, 0.12);
         vec3 cliffColor = mix(basaltDark, volcanicAsh, smoothstep(-0.35, 0.65, cliffBands));
-        cliffColor *= 0.85 + microRock * 0.14 + microGranite * 0.1;
+        cliffColor *= 0.84 + microRock * 0.15 + microGranite * 0.1;
         diffuseColor.rgb = mix(diffuseColor.rgb, cliffColor, 0.78);
         float lavaBase = 1.0 - smoothstep(0.2, 6.0, wp.y);
         float calderaGlow = smoothstep(46.0, 68.0, wp.y);
@@ -686,13 +1361,13 @@ export function enhanceTerrainMaterial(
             : surfaceType === 'ice'
             ? `
         // Glacial ice faces + crisp blue facets + snow peaks
-        vec3 iceBlue = vec3(0.28, 0.56, 0.76);
-        vec3 frostWhite = vec3(0.88, 0.96, 1.0);
+        vec3 iceBlue = vec3(0.26, 0.55, 0.78);
+        vec3 frostWhite = vec3(0.90, 0.97, 1.0);
         vec3 cliffColor = mix(iceBlue, frostWhite, smoothstep(-0.3, 0.65, cliffBands));
         cliffColor *= 0.90 + microRock * 0.10 + microGranite * 0.08;
-        diffuseColor.rgb = mix(diffuseColor.rgb, cliffColor, smoothstep(0.18, 0.62, steepness) * 0.82);
-        float glacierCap = smoothstep(22.0, 48.0, wp.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, frostWhite, glacierCap * 0.88);
+        diffuseColor.rgb = mix(diffuseColor.rgb, cliffColor, smoothstep(0.16, 0.58, steepness) * 0.84);
+        float glacierCap = smoothstep(20.0, 48.0, wp.y + steepness * -14.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, frostWhite, glacierCap * 0.9);
         `
             : surfaceType === 'cyber'
             ? `
@@ -700,34 +1375,122 @@ export function enhanceTerrainMaterial(
         vec3 cyberObsidian = vec3(0.08, 0.06, 0.16);
         vec3 cyberViolet = vec3(0.22, 0.12, 0.42);
         diffuseColor.rgb = mix(cyberObsidian, cyberViolet, smoothstep(10.0, 56.0, wp.y));
-        float contour = smoothstep(0.88, 0.99, abs(sin(wp.y * 0.75 + warp * 0.15)));
+        float contour = smoothstep(0.88, 0.99, abs(sin(wp.y * 0.75 + faultWarp * 0.15)));
         vec3 neonEdge = mix(vec3(0.12, 0.92, 1.0), vec3(0.95, 0.35, 0.92), clamp(wp.y / 65.0, 0.0, 1.0));
         diffuseColor.rgb = mix(diffuseColor.rgb, neonEdge, contour * 0.88);
         `
             : `
-        vec3 warmLimestone = vec3(0.76, 0.70, 0.61);
-        vec3 coolGranite = vec3(0.42, 0.46, 0.50);
-        vec3 cliffColor = mix(coolGranite, warmLimestone, smoothstep(-0.4, 0.65, cliffBands));
-        cliffColor *= 0.88 + microRock * 0.12 + microGranite * 0.08 + gully * 0.08 * steepness;
-        diffuseColor.rgb = mix(diffuseColor.rgb, cliffColor, smoothstep(0.22, 0.62, steepness) * 0.76);
+        // Authentic alpine granite, warm stratified limestone & fractured slate ledges
+        vec3 warmLimestone = vec3(0.72, 0.66, 0.56);
+        vec3 coolGranite = vec3(0.34, 0.39, 0.45);
+        vec3 darkCrevice = vec3(0.15, 0.18, 0.22);
+        float verticalCrack = abs(sin(wp.x * 0.21 + wp.z * 0.15 + faultWarp * 0.25) * cos(wp.z * 0.24 - wp.x * 0.13));
+        vec3 cliffColor = mix(coolGranite, warmLimestone, smoothstep(-0.4, 0.62, cliffBands));
+        cliffColor = mix(cliffColor, darkCrevice, smoothstep(0.62, 0.97, verticalCrack) * rockAngleDark * 0.58);
+        cliffColor *= 0.85 + microRock * 0.15 + microGranite * 0.10 + gully * 0.12 * steepness;
+        // Exposed fractured rock appears naturally on slopes steeper than ~28° (cos < 0.88)
+        float rockMask = smoothstep(0.14, 0.42, steepness);
+        diffuseColor.rgb = mix(diffuseColor.rgb, cliffColor, rockMask * 0.88);
 
-        float wetMask = 1.0 - smoothstep(0.2, 4.2, wp.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.48, 0.55, 0.58), wetMask * 0.78);
+        // Angular talus / scree gravel apron at base of sheer cliffs (angle of repose 20°–38°)
+        float talusMask = smoothstep(0.14, 0.40, steepness) * (1.0 - smoothstep(0.55, 0.80, steepness)) * smoothstep(2.0, 9.0, wp.y) * (1.0 - smoothstep(18.0, 32.0, wp.y));
+        vec3 talusCol = mix(vec3(0.45, 0.43, 0.38), vec3(0.61, 0.57, 0.49), 0.5 + 0.5 * microRock);
+        diffuseColor.rgb = mix(diffuseColor.rgb, talusCol, talusMask * 0.56);
 
-        float mossMask = smoothstep(0.66, 0.92, vTerrainWorldNorm.y) * smoothstep(2.4, 10.0, wp.y) * (1.0 - smoothstep(26.0, 44.0, wp.y));
-        vec3 mossCol = mix(vec3(0.17, 0.35, 0.19), vec3(0.29, 0.45, 0.22), 0.5 + 0.5 * microRock);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, mossMask * ${ultraBoost ? '0.80' : '0.72'});
+        // Wet darkened coastal rock collar near waterline
+        float shoreWet = smoothstep(0.0, 0.6, wp.y) * (1.0 - smoothstep(1.2, 4.2, wp.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.56, 0.60, 0.59), shoreWet * 0.62);
 
-        float northBias = clamp(-vTerrainWorldNorm.z * 0.5 + 0.5, 0.0, 1.0);
-        float snowLine = 42.0 + warp * 1.1 - northBias * 8.5 + steepness * 26.0;
-        float snowMask = smoothstep(snowLine - 4.0, snowLine + 7.0, wp.y);
-        vec3 snowCol = mix(vec3(0.84, 0.89, 0.95), vec3(0.98, 0.99, 1.0), 0.5 + 0.5 * microRock);
-        diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowMask * 0.94);
+        // Rich sunlit underwater seabed: warm organic sand waves → mixed river stones → lush seagrass floor + caustics
+        float seabedMask = 1.0 - smoothstep(-0.25, 0.95, wp.y);
+        if (seabedMask > 0.005) {
+          float bedWarp = sin(wp.x * 0.11 + wp.z * 0.08) * 1.6 + sin(wp.z * 0.13 - wp.x * 0.09) * 1.1;
+          float sandRipple = sin(wp.x * 0.42 + wp.z * 0.31 + bedWarp) * 0.5 + 0.5;
+          float bedPatch = sin(wp.x * 0.068 + bedWarp * 0.4) * sin(wp.z * 0.074 - bedWarp * 0.35) * 0.5 + 0.5;
+          float fineSilt = sin(wp.x * 0.53 - wp.z * 0.47 + bedWarp * 1.3) * 0.5 + 0.5;
+          float shallowSandMask = smoothstep(-11.5, -1.0, wp.y);
+          vec3 warmSand = mix(vec3(0.76, 0.66, 0.44), vec3(0.91, 0.83, 0.59), sandRipple * 0.58 + shallowSandMask * 0.42);
+          vec3 pebbleBed = mix(vec3(0.45, 0.49, 0.40), vec3(0.60, 0.56, 0.45), fineSilt * 0.72);
+          vec3 algaeMeadow = mix(vec3(0.18, 0.48, 0.26), vec3(0.28, 0.62, 0.32), bedPatch);
+          vec3 seabedCol = mix(pebbleBed, warmSand, clamp(shallowSandMask * 0.72 + 0.28, 0.0, 1.0));
+          seabedCol = mix(seabedCol, algaeMeadow, smoothstep(0.36, 0.82, bedPatch) * (0.34 + 0.34 * (1.0 - shallowSandMask)));
+          float cw1 = sin(wp.x * 0.23 + wp.z * 0.16 + bedWarp * 0.6 + uTime * 0.82);
+          float cw2 = sin(-wp.x * 0.18 + wp.z * 0.26 - bedWarp * 0.5 - uTime * 0.68);
+          float bedCaustics = pow(clamp(1.0 - abs(cw1 * 0.55 + cw2 * 0.45), 0.0, 1.0), 3.6);
+          seabedCol += vec3(0.34, 0.68, 0.64) * bedCaustics * (0.28 + 0.38 * shallowSandMask);
+          diffuseColor.rgb = mix(diffuseColor.rgb, seabedCol, seabedMask * 0.96);
+        }
+
+        // Lush alpine moss & meadow grass on gentler ledges (< 36° slope) transitioning cleanly into rock
+        float mossMask = smoothstep(0.66, 0.90, slopeCos) * smoothstep(2.0, 8.0, wp.y) * (1.0 - smoothstep(28.0, 46.0, wp.y));
+        vec3 mossCol = mix(vec3(0.17, 0.37, 0.18), vec3(0.34, 0.50, 0.22), 0.5 + 0.5 * microRock);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, mossMask * ${ultraBoost ? '0.84' : '0.76'});
+
+        // Realistic snow deposition: sticks to ledges/bowls & north faces, slides off steep > 42° rock cliffs!
+        float northBias = clamp(-wN.z * 0.5 + 0.5, 0.0, 1.0);
+        float snowLine = 42.0 + faultWarp * 1.15 - northBias * 8.5 + steepness * 42.0;
+        float snowMask = smoothstep(snowLine - 4.0, snowLine + 6.0, wp.y) * smoothstep(0.46, 0.72, slopeCos);
+        vec3 snowCol = mix(vec3(0.84, 0.89, 0.96), vec3(0.99, 0.995, 1.0), 0.5 + 0.5 * microRock);
+        diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowMask * 0.96);
         `
         }
 
-        diffuseColor.rgb *= 1.0 - steepness * (${ultraBoost ? '0.28' : '0.24'} - 0.12 * max(0.0, gully));
-        diffuseColor.rgb *= 0.95 + 0.07 * microRock + 0.05 * microGranite;`
+        // Crisp geological crevice ambient occlusion + true hydraulic erosion flow channels
+        float eGully = clamp(vErosion.x, 0.0, 1.0);
+        float eRidge = clamp(vErosion.y, 0.0, 1.0);
+        float eDeposit = clamp(vErosion.z, 0.0, 1.0);
+
+        // Per-pixel slope-aligned micro-erosion rills carving straight down every cliff face
+        vec2 slopeXZ = wN.xz;
+        float slopeLen = length(slopeXZ);
+        vec2 flowDir = slopeLen > 0.08 ? slopeXZ / slopeLen : vec2(0.707, 0.707);
+        float contourCoord = dot(wp.xz, vec2(-flowDir.y, flowDir.x));
+        float rillWarp = sin(dot(wp.xz, flowDir) * 0.14 + wp.y * 0.11) * 1.45;
+        float rillA = 1.0 - pow(abs(sin(contourCoord * 0.24 + rillWarp)), 0.72);
+        float rillB = 1.0 - pow(abs(sin(contourCoord * 0.56 - rillWarp * 0.8 + wp.y * 0.08)), 0.78);
+        float microRill = (rillA * 0.65 + rillB * 0.35) * smoothstep(0.14, 0.52, steepness) * smoothstep(1.5, 10.0, wp.y);
+
+        ${
+          surfaceType === 'water'
+            ? `
+        // Exposed wind-scoured granite along razor ridge arêtes
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.67, 0.64), eRidge * smoothstep(0.2, 0.55, steepness) * 0.34);
+        // Alluvial scree & gravel sediment fans washed down into concave lower bowls
+        vec3 fanCol = mix(vec3(0.54, 0.49, 0.40), vec3(0.66, 0.60, 0.49), 0.5 + 0.5 * microRock);
+        diffuseColor.rgb = mix(diffuseColor.rgb, fanCol, eDeposit * 0.46);
+        // Lingering wind-packed snow tongues nestled inside shaded high-altitude erosion couloirs
+        float couloirSnow = smoothstep(32.0, 48.0, wp.y) * smoothstep(0.32, 0.72, eGully + microRill * 0.45) * smoothstep(0.32, 0.68, slopeCos);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 1.0), couloirSnow * 0.58);
+        `
+            : ''
+        }
+
+        // Deepen carved rainwater gullies & dendritic rock rills with dark damp shadow AO
+        float erosionAO = 1.0 - clamp(eGully * 0.44 + microRill * 0.28, 0.0, 0.58);
+        diffuseColor.rgb *= erosionAO;
+        diffuseColor.rgb *= 1.0 - rockAngleDark * (${ultraBoost ? '0.30' : '0.24'} - 0.14 * max(0.0, gully));
+        diffuseColor.rgb *= 0.94 + 0.08 * microRock + 0.06 * microGranite;`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 triWN = triWeights(vTerrainWorldNorm);
+          float nScale = 0.0175;
+          vec3 wpN = vTerrainWorldPos * nScale;
+          vec3 tnX = texture2D(normalMap, wpN.zy).xyz * 2.0 - 1.0;
+          vec3 tnY = texture2D(normalMap, wpN.xz).xyz * 2.0 - 1.0;
+          vec3 tnZ = texture2D(normalMap, wpN.xy).xyz * 2.0 - 1.0;
+          float bStr = ${ultraBoost ? '1.35' : '0.95'};
+          vec3 gradWorld = vec3(
+            tnY.x * triWN.y + tnZ.x * triWN.z,
+            tnX.y * triWN.x + tnZ.y * triWN.z,
+            tnX.x * triWN.x + tnY.y * triWN.y
+          ) * bStr;
+          vec3 rockWorldN = normalize(vTerrainWorldNorm + gradWorld);
+          normal = normalize(mat3(viewMatrix) * rockWorldN);
+        #else
+          #include <normal_fragment_maps>
+        #endif`
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -751,18 +1514,32 @@ export function enhanceTerrainMaterial(
         float nContour = smoothstep(0.90, 0.99, abs(sin(vTerrainWorldPos.y * 0.75)));
         totalEmissiveRadiance += mix(vec3(0.1, 0.88, 1.0), vec3(0.92, 0.28, 0.86), clamp(vTerrainWorldPos.y / 65.0, 0.0, 1.0)) * nContour * 0.85;
         `
+            : surfaceType === 'water'
+            ? `
+        // Natural sunlit underwater scattering so sandy seabed & pebbles read clearly under transparent water
+        float uGlow = 1.0 - smoothstep(-12.0, 0.8, vTerrainWorldPos.y);
+        totalEmissiveRadiance += vec3(0.10, 0.16, 0.11) * uGlow;
+        `
             : ''
         }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float wetRough = 1.0 - smoothstep(0.0, 3.2, vTerrainWorldPos.y);
-        roughnessFactor = mix(0.94, 0.44, wetRough * 0.68);`
+        float wetRough = ${
+          surfaceType === 'water'
+            ? 'smoothstep(0.0, 0.7, vTerrainWorldPos.y) * (1.0 - smoothstep(1.2, 4.0, vTerrainWorldPos.y))'
+            : '1.0 - smoothstep(0.0, 3.2, vTerrainWorldPos.y)'
+        };
+        float rSteep = 1.0 - clamp(vTerrainWorldNorm.y, 0.0, 1.0);
+        // Damp slate sheen inside carved hydraulic erosion gullies vs matte rock ridges
+        float rockRough = mix(0.95, 0.78, smoothstep(0.25, 0.78, rSteep));
+        rockRough = mix(rockRough, 0.54, clamp(vErosion.x * 0.65, 0.0, 0.65));
+        roughnessFactor = mix(rockRough, 0.36, wetRough * 0.78);`
       );
   };
   material.customProgramCacheKey = () =>
-    `verdant_terrain_${surfaceType}_${ultraBoost ? 'ultra_v6' : 'std_v6'}`;
+    `verdant_terrain_${surfaceType}_${ultraBoost ? 'ultra_v10_ero' : 'std_v10_ero'}`;
 }
 
 // =====================================================================
@@ -935,44 +1712,70 @@ export function createSkyEnvironmentMap(
   domeMat.uniforms.uTime.value = 18.0;
   envScene.add(new THREE.Mesh(domeGeo, domeMat));
 
-  // Soft muted environment probe (prevents harsh shiny reflections on jets & rings)
-  const ridgeGeo = new THREE.CylinderGeometry(36, 36, 5.0, 36, 1, true);
+  // Horizon canyon silhouette band giving metallic aircraft & glass crisp lower-hemisphere contrast
+  const ridgeGeo = new THREE.CylinderGeometry(36, 36, 5.4, 48, 1, true);
   const ridgeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(biome.rockMid).lerp(new THREE.Color(biome.fogColor), 0.5),
+    color: new THREE.Color(biome.rockMid).lerp(new THREE.Color(biome.fogColor), 0.42),
     side: THREE.BackSide,
   });
   const ridge = new THREE.Mesh(ridgeGeo, ridgeMat);
-  ridge.position.y = -0.8;
+  ridge.position.y = -1.1;
   envScene.add(ridge);
 
-  // Subtle muted ground/water bounce floor
-  const seaGeo = new THREE.CircleGeometry(38, 28).rotateX(-Math.PI / 2);
+  // Luminous upper sky-band bounce ring for crisp fuselage shoulder & clearcoat separation
+  const skyBandGeo = new THREE.CylinderGeometry(35, 35, 4.2, 40, 1, true);
+  const skyBandMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(biome.skyHorizon).multiplyScalar(1.18),
+    side: THREE.BackSide,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const skyBand = new THREE.Mesh(skyBandGeo, skyBandMat);
+  skyBand.position.y = 3.2;
+  envScene.add(skyBand);
+
+  // Turquoise/deep coastal bounce floor so aircraft bellies reflect rich ocean color
+  const seaGeo = new THREE.CircleGeometry(38, 32).rotateX(-Math.PI / 2);
   const seaMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(biome.waterDeep).lerp(new THREE.Color(biome.waterShallow), 0.35),
+    color: new THREE.Color(biome.waterDeep).lerp(new THREE.Color(biome.waterShallow), 0.48),
   });
   const sea = new THREE.Mesh(seaGeo, seaMat);
   sea.position.y = -4.5;
   envScene.add(sea);
 
-  // Gentle soft sun fill (no harsh blinding white glare hotspot!)
+  // Focused dual-ring solar specular key (gives brushed titanium & canopy crisp glint without washing out hull paint)
   const sunDir = new THREE.Vector3(...biome.sunPos).normalize();
-  const sunBulbGeo = new THREE.SphereGeometry(2.6, 10, 8);
+  const sunBulbGeo = new THREE.SphereGeometry(2.1, 14, 10);
   const sunBulbMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(biome.sunColor).multiplyScalar(0.55),
+    color: new THREE.Color(biome.sunColor).multiplyScalar(1.15),
   });
   const sunBulb = new THREE.Mesh(sunBulbGeo, sunBulbMat);
   sunBulb.position.copy(sunDir).multiplyScalar(34);
   envScene.add(sunBulb);
 
-  const rt = pmrem.fromScene(envScene, 0.08);
+  const haloGeo = new THREE.SphereGeometry(5.6, 12, 10);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(biome.sunColor).multiplyScalar(0.32),
+    transparent: true,
+    opacity: 0.45,
+  });
+  const halo = new THREE.Mesh(haloGeo, haloMat);
+  halo.position.copy(sunDir).multiplyScalar(34);
+  envScene.add(halo);
+
+  const rt = pmrem.fromScene(envScene, 0.035);
   domeGeo.dispose();
   domeMat.dispose();
   ridgeGeo.dispose();
   ridgeMat.dispose();
+  skyBandGeo.dispose();
+  skyBandMat.dispose();
   seaGeo.dispose();
   seaMat.dispose();
   sunBulbGeo.dispose();
   sunBulbMat.dispose();
+  haloGeo.dispose();
+  haloMat.dispose();
   pmrem.dispose();
   return rt;
 }

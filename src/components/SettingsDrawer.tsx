@@ -7,6 +7,7 @@ import {
   Map,
   RotateCcw,
   Search,
+  Smartphone,
   Sparkles,
   Volume2,
   X,
@@ -24,6 +25,7 @@ import {
   DifficultyId,
   GameSettings,
   HudStyleId,
+  OrientationModeId,
   POLY_MODES,
   PolyModeId,
   ResolutionScaleId,
@@ -44,6 +46,8 @@ interface SettingsDrawerProps {
   inRace?: boolean;
   onRestartRace?: () => void;
   initialTab?: SettingsTab;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
 }
 
 function SegmentedRow<T extends string | number>({
@@ -135,6 +139,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   inRace = false,
   onRestartRace,
   initialTab = 'graphics',
+  isFullscreen,
+  onToggleFullscreen,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [worldSearch, setWorldSearch] = useState('');
@@ -401,6 +407,56 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               />
 
               <div className="space-y-2 pt-1">
+                <ToggleRow
+                  label={t.fullscreen}
+                  description={t.fullscreenDesc}
+                  checked={isFullscreen}
+                  onToggle={() => onToggleFullscreen()}
+                />
+                <ToggleRow
+                  label={t.autoFullscreenLabel}
+                  description={t.autoFullscreenDesc}
+                  checked={settings.autoFullscreen}
+                  onToggle={(v) => update('autoFullscreen', v)}
+                />
+                <div className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[#f3f8f5]">
+                        {t.orientationLabel}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] leading-snug text-[#c7dcd0]/62">
+                        {t.orientationDesc}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-black/45 p-1">
+                    {(
+                      [
+                        { value: 'auto', label: t.orientAuto },
+                        { value: 'landscape', label: t.orientLandscape },
+                        { value: 'portrait', label: t.orientPortrait },
+                      ] as { value: OrientationModeId; label: string }[]
+                    ).map((opt) => {
+                      const active = settings.orientationMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => update('orientationMode', opt.value)}
+                          className={`rounded-lg px-2 py-2 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'bg-emerald-400 text-[#04130c] shadow-[0_2px_14px_rgba(52,211,153,0.32)]'
+                              : 'text-[#d4e6da]/75 hover:bg-white/6 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <ToggleRow
                   label={t.bloomLabel}
                   description={t.bloomDesc}
