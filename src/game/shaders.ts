@@ -778,8 +778,8 @@ export function applyTreeWindShader(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
           // Subtle backlit chlorophyll translucency when sunlight shines through leaves
-          vec3 fViewDir = normalize(cameraPosition - vFoliageWorldPos);
-          float backLit = pow(clamp(dot(fViewDir, -normalize(uSunDir)), 0.0, 1.0), 2.8);
+          vec3 fViewDir = normalize(cameraPosition - vFoliageWorldPos + vec3(0.0, 1e-4, 0.0));
+          float backLit = pow(max(clamp(dot(fViewDir, -normalize(uSunDir)), 0.0, 1.0), 1e-4), 2.8);
           reflectedLight.directDiffuse += diffuseColor.rgb * uSunTransColor * backLit * (0.28 + 0.42 * vLeafTip);`
         );
     }
@@ -1030,7 +1030,8 @@ export function createWaterShaderMaterial(
         }
 
         vec3 displaced = position + disp;
-        vec3 normal = normalize(cross(binormal, tangent));
+        vec3 rawN = cross(binormal, tangent);
+        vec3 normal = rawN / max(length(rawN), 1e-4);
         vec4 wp = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = wp.xyz;
         vNormal = normal;
@@ -1113,12 +1114,13 @@ export function createWaterShaderMaterial(
         float w2 = sin(-p.x * 0.21 + p.y * 0.33 - nWarp * 0.8 - t * 0.76);
         float w3 = sin(p.x * 0.14 - p.y * 0.26 + nWarp * 0.6 + t * 0.58);
         float ridge = 1.0 - abs(w1 * 0.45 + w2 * 0.35 + w3 * 0.20);
-        return pow(clamp(ridge, 0.0, 1.0), 4.0);
+        return pow(max(clamp(ridge, 0.0, 1.0), 1e-4), 4.0);
       }
 
       void main() {
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        vec3 sunDir = normalize(uSunDir);
+        vec3 viewVec = cameraPosition - vWorldPos;
+        vec3 viewDir = viewVec / max(length(viewVec), 1e-4);
+        vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
 
         vec2 depthUv = clamp((vWorldPos.xz / uWorldSize) + 0.5, 0.0, 1.0);
         float terrainH = texture2D(uDepthMap, depthUv).r * 28.0 - 16.0;
@@ -1127,16 +1129,17 @@ export function createWaterShaderMaterial(
 
         float distFade = exp(-vFogDepth * 0.011);
         vec2 capGrad = capillaryGrad(vWorldPos.xz, uTime, vFogDepth, uUltraWater > 0.5, uUltraBoost > 0.5);
-        vec3 N = normalize(vNormal + vec3(capGrad.x, 0.0, capGrad.y));
+        vec3 nSum = vNormal + vec3(capGrad.x, 0.0, capGrad.y);
+        vec3 N = nSum / max(length(nSum), 1e-4);
 
-        // Realistic Schlick Fresnel reflection (clear downward window into grass/seabed, natural sky mirror at low angles)
-        float NoV = max(dot(viewDir, N), 0.0);
-        float fresnel = 0.02 + 0.98 * pow(1.0 - NoV, 4.8);
+        // Realistic Schlick Fresnel reflection (clear window into grass/seabed, rich sky mirror at low angles)
+        float NoV = clamp(dot(viewDir, N), 0.0, 1.0);
+        float fresnel = 0.02 + 0.98 * pow(max(1.0 - NoV, 1e-4), 4.8);
         vec3 reflDir = reflect(-viewDir, N);
         float reflUp = clamp(reflDir.y, 0.0, 1.0);
-        float sunReflDot = max(dot(reflDir, sunDir), 0.0);
-        vec3 skyRefl = mix(uSkyHorizon * 1.04, uSkyZenith, pow(reflUp, 0.52));
-        skyRefl += uSunColor * pow(sunReflDot, 16.0) * (uUltraBoost > 0.5 ? 0.68 : 0.54);
+        float sunReflDot = clamp(dot(reflDir, sunDir), 0.0, 1.0);
+        vec3 skyRefl = mix(uSkyHorizon * 1.04, uSkyZenith, pow(max(reflUp, 1e-4), 0.52));
+        skyRefl += uSunColor * pow(max(sunReflDot, 1e-4), 16.0) * (uUltraBoost > 0.5 ? 0.68 : 0.54);
         float rCloud = noise(reflDir.xz / (max(0.16, reflDir.y) + 0.22) * 1.45 + vec2(uTime * 0.014, 0.0));
         skyRefl = mix(skyRefl, uSkyHorizon * 1.16 + uSunColor * 0.14, smoothstep(0.54, 0.86, rCloud) * 0.28 * reflUp);
 
@@ -1152,18 +1155,19 @@ export function createWaterShaderMaterial(
         }
 
         // Subsurface emerald wave crest glow
-        float sss = pow(clamp(dot(viewDir, -sunDir + N * 0.45), 0.0, 1.0), 2.8) * (vCrest + 0.18);
+        float sss = pow(max(clamp(dot(viewDir, -sunDir + N * 0.45), 0.0, 1.0), 1e-4), 2.8) * (vCrest + 0.18);
         waterTint += uShallowColor * sss * (uUltraBoost > 0.5 ? 0.95 : 0.78);
 
         vec3 col = mix(waterTint, skyRefl * 1.04, clamp(fresnel * 0.84, 0.0, 0.88));
 
         // Distance-antialiased solar reflection path (silky satin glisten without speckled firefly dots)
-        vec3 H = normalize(sunDir + viewDir);
-        float ndh = max(dot(N, H), 0.0);
+        vec3 hSum = sunDir + viewDir;
+        vec3 H = hSum / max(length(hSum), 1e-4);
+        float ndh = clamp(dot(N, H), 0.0, 1.0);
         float specDist = clamp(vFogDepth * 0.011, 0.0, 1.0);
         float tightSpecPow = mix(150.0, 26.0, specDist);
-        float tightSpec = pow(ndh, tightSpecPow) * mix(1.05, 0.38, specDist);
-        float midSpec = pow(ndh, 32.0) * 0.42;
+        float tightSpec = pow(max(ndh, 1e-4), tightSpecPow) * mix(1.05, 0.38, specDist);
+        float midSpec = pow(max(ndh, 1e-4), 32.0) * 0.42;
         col += uSunColor * (tightSpec + midSpec);
 
         // Wind whitecaps + soft organic shoreline wave-lap foam
@@ -1188,7 +1192,7 @@ export function createWaterShaderMaterial(
           float nB = noise(lp * 2.4 - vec2(uTime * 0.11, uTime * 0.08));
           float ridge = 1.0 - abs(nA * 2.0 - 1.0);
           float magmaCrack = smoothstep(0.45, 0.94, ridge * 0.85 + nB * 0.35 + vCrest * 0.35);
-          float heatCore = pow(magmaCrack, 2.2);
+          float heatCore = pow(max(magmaCrack, 1e-4), 2.2);
           float shoreMelt = smoothstep(5.5, 0.15, waterDepth) * 0.65;
           float totalHeat = clamp(max(magmaCrack, shoreMelt), 0.0, 1.0);
           vec3 crustCol = vec3(0.08, 0.03, 0.02) + vec3(0.05, 0.015, 0.01) * nB;
@@ -1197,7 +1201,7 @@ export function createWaterShaderMaterial(
         } else if (uLiquidMode > 1.5 && uLiquidMode < 2.5) {
           vec2 ap = vWorldPos.xz * 0.14 + vec2(-uTime * 0.09, uTime * 0.06);
           float a1 = noise(ap + vec2(noise(ap * 1.8), 0.0) * 0.8);
-          float bubbles = pow(noise(vWorldPos.xz * 0.62 + vec2(uTime * 0.35, -uTime * 0.28)), 3.2);
+          float bubbles = pow(max(noise(vWorldPos.xz * 0.62 + vec2(uTime * 0.35, -uTime * 0.28)), 1e-4), 3.2);
           float vein = smoothstep(0.32, 0.86, a1 * 0.72 + vCrest * 0.42);
           float shoreAcid = smoothstep(5.0, 0.1, waterDepth) * 0.82;
           vec3 baseAcid = mix(vec3(0.04, 0.14, 0.04), vec3(0.28, 0.92, 0.14), vein);
@@ -1229,15 +1233,15 @@ export function createWaterShaderMaterial(
         } else if (uLiquidMode > 2.5) {
           alpha = mix(0.62, 0.90, clamp(waterDepth * 0.075 + fresnel * 0.45, 0.0, 1.0));
         } else {
-          // Crystal-clear water: ultra-translucent when looking down into the seabed so grass & sand shine clearly
-          float depthAlpha = clamp(waterDepth * 0.017, 0.0, 0.21);
+          // Clear turquoise water: unmistakably visible from every menu & flight angle while keeping seabed & seagrass readable
+          float depthAlpha = clamp(waterDepth * 0.026, 0.0, 0.34);
           float glanceAlpha = clamp(fresnel * 0.64, 0.0, 0.56);
           float specAlpha = clamp((tightSpec + midSpec) * 0.25, 0.0, 0.28);
-          alpha = clamp(0.08 + depthAlpha + glanceAlpha + specAlpha, 0.08, 0.80);
+          alpha = clamp(0.26 + depthAlpha + glanceAlpha + specAlpha, 0.26, 0.90);
           alpha = max(alpha, totalFoam * 0.95);
-          alpha = mix(alpha, 0.92, clamp(fogFactor * 0.72, 0.0, 0.72));
+          alpha = mix(alpha, 0.96, clamp(fogFactor * 0.78, 0.0, 0.78));
         }
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(8.0)), clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,
@@ -1286,7 +1290,7 @@ export function enhanceTerrainMaterial(
         varying vec3 vTerrainWorldNorm;
         varying vec3 vErosion;
         vec3 triWeights(vec3 n) {
-          vec3 w = pow(abs(n), vec3(4.5));
+          vec3 w = pow(max(abs(n), vec3(1e-4)), vec3(4.5));
           return w / max(0.0001, w.x + w.y + w.z);
         }`
       )
@@ -1416,7 +1420,7 @@ export function enhanceTerrainMaterial(
           seabedCol = mix(seabedCol, algaeMeadow, smoothstep(0.36, 0.82, bedPatch) * (0.34 + 0.34 * (1.0 - shallowSandMask)));
           float cw1 = sin(wp.x * 0.23 + wp.z * 0.16 + bedWarp * 0.6 + uTime * 0.82);
           float cw2 = sin(-wp.x * 0.18 + wp.z * 0.26 - bedWarp * 0.5 - uTime * 0.68);
-          float bedCaustics = pow(clamp(1.0 - abs(cw1 * 0.55 + cw2 * 0.45), 0.0, 1.0), 3.6);
+          float bedCaustics = pow(max(clamp(1.0 - abs(cw1 * 0.55 + cw2 * 0.45), 0.0, 1.0), 1e-4), 3.6);
           seabedCol += vec3(0.34, 0.68, 0.64) * bedCaustics * (0.28 + 0.38 * shallowSandMask);
           diffuseColor.rgb = mix(diffuseColor.rgb, seabedCol, seabedMask * 0.96);
         }
@@ -1446,8 +1450,8 @@ export function enhanceTerrainMaterial(
         vec2 flowDir = slopeLen > 0.08 ? slopeXZ / slopeLen : vec2(0.707, 0.707);
         float contourCoord = dot(wp.xz, vec2(-flowDir.y, flowDir.x));
         float rillWarp = sin(dot(wp.xz, flowDir) * 0.14 + wp.y * 0.11) * 1.45;
-        float rillA = 1.0 - pow(abs(sin(contourCoord * 0.24 + rillWarp)), 0.72);
-        float rillB = 1.0 - pow(abs(sin(contourCoord * 0.56 - rillWarp * 0.8 + wp.y * 0.08)), 0.78);
+        float rillA = 1.0 - pow(max(abs(sin(contourCoord * 0.24 + rillWarp)), 1e-4), 0.72);
+        float rillB = 1.0 - pow(max(abs(sin(contourCoord * 0.56 - rillWarp * 0.8 + wp.y * 0.08)), 1e-4), 0.78);
         float microRill = (rillA * 0.65 + rillB * 0.35) * smoothstep(0.14, 0.52, steepness) * smoothstep(1.5, 10.0, wp.y);
 
         ${
@@ -1622,17 +1626,17 @@ export function createAtmosphereSkyMaterial(
 
         float up = clamp(dir.y, 0.0, 1.0);
         // Luminous Rayleigh optical-depth sky gradient
-        float rayleigh = pow(1.0 - up, 2.05);
+        float rayleigh = pow(max(1.0 - up, 1e-4), 2.05);
         vec3 brightZenith = mix(uZenithColor, uHorizonColor, 0.16);
         vec3 sky = mix(brightZenith, uHorizonColor, rayleigh);
 
         // Dual-lobe Mie forward scattering + crisp solar disc + luminous horizon band
-        float sunCos = max(dot(dir, sun), 0.0);
+        float sunCos = clamp(dot(dir, sun), 0.0, 1.0);
         float mieWide = miePhase(sunCos, 0.60) * 0.52;
         float mieTight = miePhase(sunCos, 0.91) * 0.32;
         float sunDisc = smoothstep(0.9978, 0.9994, sunCos) * 3.4;
-        float horizonGlow = pow(1.0 - up, 4.0) * pow(sunCos, 2.4) * 0.64;
-        float horizonMist = pow(1.0 - up, 8.5) * 0.22;
+        float horizonGlow = pow(max(1.0 - up, 1e-4), 4.0) * pow(max(sunCos, 1e-4), 2.4) * 0.64;
+        float horizonMist = pow(max(1.0 - up, 1e-4), 8.5) * 0.22;
         sky += uSunColor * (mieWide + mieTight + sunDisc + horizonGlow) + uHorizonColor * horizonMist;
 
         // Crisp twinkling stars & aurora ribbons for night / cosmic biomes
@@ -1645,7 +1649,7 @@ export function createAtmosphereSkyMaterial(
           }
           float auroraBand = sin(dir.x * 5.2 + uTime * 0.25 + sin(dir.z * 3.8) * 1.2) * 0.5 + 0.5;
           float auroraMask = smoothstep(0.12, 0.45, dir.y) * (1.0 - smoothstep(0.45, 0.85, dir.y));
-          sky += mix(uSunColor, uHorizonColor, 0.5) * pow(auroraBand, 3.0) * auroraMask * 0.22;
+          sky += mix(uSunColor, uHorizonColor, 0.5) * pow(max(auroraBand, 1e-4), 3.0) * auroraMask * 0.22;
         }
 
         // Bright sunlit coastal ocean bounce below horizon so aircraft bellies stay crisp & light
@@ -1671,7 +1675,7 @@ export function createAtmosphereSkyMaterial(
             vec3 litTone = uCloudTint + uSunColor * 0.32;
             vec3 cloudCol = mix(shadowTone, litTone, clamp(transmittance * 1.38 + 0.12, 0.0, 1.0));
 
-            float silverLining = pow(sunCos, 9.0) * (1.0 - density * 0.62) * (uUltraBoost > 0.5 ? 0.98 : 0.72);
+            float silverLining = pow(max(sunCos, 1e-4), 9.0) * (1.0 - density * 0.62) * (uUltraBoost > 0.5 ? 0.98 : 0.72);
             cloudCol += uSunColor * silverLining;
 
             float horizonFade = smoothstep(0.025, 0.22, dir.y);
@@ -1684,7 +1688,7 @@ export function createAtmosphereSkyMaterial(
           sky = mix(sky, uCloudTint + uSunColor * 0.22, cirrus * smoothstep(0.10, 0.35, dir.y) * (uUltraBoost > 0.5 ? 0.36 : 0.28));
         }
 
-        gl_FragColor = vec4(sky, 1.0);
+        gl_FragColor = vec4(clamp(sky, vec3(0.0), vec3(8.0)), 1.0);
       }
     `,
     side: THREE.BackSide,
@@ -1818,17 +1822,19 @@ export function createSoftCloudPuffMaterial(biome: BiomeSpec): THREE.ShaderMater
       varying vec3 vWorldPos;
       varying float vFogDepth;
       void main() {
-        vec3 N = normalize(vNormalW);
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float NoV = max(dot(N, V), 0.0);
-        float alpha = pow(NoV, 1.8) * 0.65;
-        float ndl = dot(N, normalize(uSunDir)) * 0.5 + 0.5;
-        float rim = pow(1.0 - NoV, 2.2) * max(0.0, dot(-V, normalize(uSunDir)));
-        vec3 col = mix(uShadowColor, uLitColor + uSunColor * 0.22, pow(ndl, 0.85));
+        vec3 N = vNormalW / max(length(vNormalW), 1e-4);
+        vec3 vVec = cameraPosition - vWorldPos;
+        vec3 V = vVec / max(length(vVec), 1e-4);
+        vec3 S = uSunDir / max(length(uSunDir), 1e-4);
+        float NoV = clamp(dot(N, V), 0.0, 1.0);
+        float alpha = pow(max(NoV, 1e-4), 1.8) * 0.65;
+        float ndl = clamp(dot(N, S) * 0.5 + 0.5, 0.0, 1.0);
+        float rim = pow(max(1.0 - NoV, 1e-4), 2.2) * max(0.0, dot(-V, S));
+        vec3 col = mix(uShadowColor, uLitColor + uSunColor * 0.22, pow(max(ndl, 1e-4), 0.85));
         col += uSunColor * rim * 0.55;
         float fog = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(8.0)), clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,
@@ -1929,18 +1935,19 @@ export const MotionBlurGradeShader = {
       vec3 col;
       if (uBlurStrength > 0.006) {
         float ca = uBlurStrength * edgeMask * 0.0024;
-        col.r = texture2D(tDiffuse, vUv - dir * ca).r * 0.30;
-        col.g = texture2D(tDiffuse, vUv).g * 0.30;
-        col.b = texture2D(tDiffuse, vUv + dir * ca).b * 0.30;
+        col.r = texture2D(tDiffuse, clamp(vUv - dir * ca, vec2(0.001), vec2(0.999))).r * 0.30;
+        col.g = texture2D(tDiffuse, clamp(vUv, vec2(0.001), vec2(0.999))).g * 0.30;
+        col.b = texture2D(tDiffuse, clamp(vUv + dir * ca, vec2(0.001), vec2(0.999))).b * 0.30;
 
-        col += texture2D(tDiffuse, vUv - stepUv * 1.0).rgb * 0.20;
-        col += texture2D(tDiffuse, vUv - stepUv * 2.0).rgb * 0.16;
-        col += texture2D(tDiffuse, vUv - stepUv * 3.2).rgb * 0.12;
-        col += texture2D(tDiffuse, vUv + stepUv * 1.0).rgb * 0.12;
-        col += texture2D(tDiffuse, vUv + stepUv * 2.2).rgb * 0.10;
+        col += texture2D(tDiffuse, clamp(vUv - stepUv * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.20;
+        col += texture2D(tDiffuse, clamp(vUv - stepUv * 2.0, vec2(0.001), vec2(0.999))).rgb * 0.16;
+        col += texture2D(tDiffuse, clamp(vUv - stepUv * 3.2, vec2(0.001), vec2(0.999))).rgb * 0.12;
+        col += texture2D(tDiffuse, clamp(vUv + stepUv * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.12;
+        col += texture2D(tDiffuse, clamp(vUv + stepUv * 2.2, vec2(0.001), vec2(0.999))).rgb * 0.10;
       } else {
-        col = texture2D(tDiffuse, vUv).rgb;
+        col = texture2D(tDiffuse, clamp(vUv, vec2(0.001), vec2(0.999))).rgb;
       }
+      col = max(col, vec3(0.0));
 
       // Coastal split-tone film grade + gentle S-curve
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));

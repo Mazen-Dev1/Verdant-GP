@@ -135,14 +135,17 @@ export function buildEnvironment(
   const isHighPoly = polyMode === 'highpoly';
   const isUltraPoly = polyMode === 'ultrapoly';
 
-  // 1. Atmospheric Scattering Sky Dome (vast horizon for expansive mountain vistas)
+  // 1. Atmospheric Scattering Sky Dome (vast background dome rendered behind all terrain & water)
   const skyGeo = new THREE.SphereGeometry(
-    1320,
+    2500,
     isLowPoly ? 14 : isUltraPoly ? 40 : 30,
     isLowPoly ? 10 : isUltraPoly ? 26 : 18
   );
   const skyMat = createAtmosphereSkyMaterial(biome, isUltraPoly);
+  skyMat.depthTest = false;
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.renderOrder = -10;
+  skyDome.frustumCulled = false;
   group.add(skyDome);
   geometries.push(skyGeo);
   materials.push(skyMat);
@@ -168,6 +171,8 @@ export function buildEnvironment(
   }
   terrainGeo.setAttribute('aErosion', new THREE.BufferAttribute(erosionAttrData, 3));
   terrainGeo.computeVertexNormals();
+  terrainGeo.computeBoundingBox();
+  terrainGeo.computeBoundingSphere();
 
   // Slope & elevation PBR vertex coloring (shoreline basalt → pine moss → stratified granite → matte snow)
   const normAttr = terrainGeo.attributes.normal as THREE.BufferAttribute;
@@ -249,6 +254,7 @@ export function buildEnvironment(
 
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = !isLowPoly;
+  terrainMesh.frustumCulled = false;
   terrainMesh.renderOrder = 0;
   group.add(terrainMesh);
   geometries.push(terrainGeo);
@@ -276,10 +282,42 @@ export function buildEnvironment(
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = 0;
   waterMesh.receiveShadow = false;
+  waterMesh.frustumCulled = false;
   waterMesh.renderOrder = 2;
   group.add(waterMesh);
   geometries.push(waterGeo);
   materials.push(waterMat);
+
+  // Seamless zero-overlap horizon ocean apron extending from the active Gerstner plane edge out to the fogged horizon
+  const apronOuter = 2600;
+  const apronInner = waterWorldSize * 0.5 - 2;
+  const apronShape = new THREE.Shape();
+  apronShape.moveTo(-apronOuter, -apronOuter);
+  apronShape.lineTo(apronOuter, -apronOuter);
+  apronShape.lineTo(apronOuter, apronOuter);
+  apronShape.lineTo(-apronOuter, apronOuter);
+  apronShape.closePath();
+  const apronHole = new THREE.Path();
+  apronHole.moveTo(-apronInner, -apronInner);
+  apronHole.lineTo(-apronInner, apronInner);
+  apronHole.lineTo(apronInner, apronInner);
+  apronHole.lineTo(apronInner, -apronInner);
+  apronHole.closePath();
+  apronShape.holes.push(apronHole);
+  const apronGeo = new THREE.ShapeGeometry(apronShape);
+  apronGeo.rotateX(-Math.PI / 2);
+  const apronMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(biome.waterDeep).lerp(new THREE.Color(biome.fogColor), 0.35),
+    fog: true,
+    depthWrite: true,
+  });
+  const apronMesh = new THREE.Mesh(apronGeo, apronMat);
+  apronMesh.position.y = -0.15;
+  apronMesh.frustumCulled = false;
+  apronMesh.renderOrder = 1;
+  group.add(apronMesh);
+  geometries.push(apronGeo);
+  materials.push(apronMat);
 
   // 3b. Underwater Swaying Seagrass / Seaweed Meadows + Seabed Pebbles (only for clear water worlds)
   let seagrassMat: THREE.MeshLambertMaterial | null = null;

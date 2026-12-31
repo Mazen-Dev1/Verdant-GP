@@ -785,8 +785,6 @@ export default function App() {
           accountPhotoUrl={authProfile?.photoUrl || authUser?.photoURL || null}
           onChangePlayerName={handleChangePlayerName}
           onChangeLanguage={handleChangeLanguage}
-          isFullscreen={fs.isFullscreen}
-          onToggleFullscreen={() => void fs.toggle()}
         />
       )}
 
@@ -805,8 +803,6 @@ export default function App() {
           onToggleHudLock={handleToggleHudLock}
           onJoystickMove={handleJoystickMove}
           onBoostButton={handleBoostButton}
-          isFullscreen={fs.isFullscreen}
-          onToggleFullscreen={() => void fs.toggle()}
           isPortrait={isPortrait}
         />
       )}

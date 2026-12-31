@@ -1,5 +1,5 @@
 import React from 'react';
-import { Coins, Globe, Maximize2, Minimize2, Play, ShoppingBag, SlidersHorizontal, Tag, Trophy, UserCircle2, Users } from 'lucide-react';
+import { Coins, Globe, Play, ShoppingBag, SlidersHorizontal, Tag, Trophy, UserCircle2, Users } from 'lucide-react';
 import {
   BIOME_SPECS,
   GameSettings,
@@ -33,8 +33,6 @@ interface TitleOverlayProps {
   accountPhotoUrl: string | null;
   onChangePlayerName: (name: string) => void;
   onChangeLanguage: (lang: LanguageId) => void;
-  isFullscreen: boolean;
-  onToggleFullscreen: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -52,8 +50,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   accountPhotoUrl,
   onChangePlayerName,
   onChangeLanguage,
-  isFullscreen,
-  onToggleFullscreen,
 }) => {
   const t = getTranslations(settings.language);
   const track = getTrackSpec(settings.track);
@@ -258,20 +254,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               ))}
             </select>
           </div>
-
-          <button
-            type="button"
-            onClick={onToggleFullscreen}
-            aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen}
-            title={`${isFullscreen ? t.exitFullscreen : t.fullscreen} (F)`}
-            className={`flex h-12 w-12 items-center justify-center rounded-2xl border transition-colors cursor-pointer shrink-0 shadow-2xl shadow-black/45 ${
-              isFullscreen
-                ? 'border-emerald-400/50 bg-emerald-500/18 text-emerald-200 hover:bg-emerald-500/28'
-                : 'border-white/14 bg-[#060b0e]/82 text-[#eef6f1]/90 hover:bg-[#101c22] hover:text-white'
-            }`}
-          >
-            {isFullscreen ? <Minimize2 className="h-4.5 w-4.5" /> : <Maximize2 className="h-4.5 w-4.5" />}
-          </button>
 
           <button
             type="button"

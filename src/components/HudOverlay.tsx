@@ -2,8 +2,6 @@ import React from 'react';
 import {
   Camera,
   Coins,
-  Maximize2,
-  Minimize2,
   Pause,
   SlidersHorizontal,
   Unlock,
@@ -32,8 +30,6 @@ interface HudOverlayProps {
   onToggleHudLock: () => void;
   onJoystickMove: (x: number, y: number) => void;
   onBoostButton: (active: boolean) => void;
-  isFullscreen: boolean;
-  onToggleFullscreen: () => void;
   isPortrait?: boolean;
 }
 
@@ -411,8 +407,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onToggleHudLock,
   onJoystickMove,
   onBoostButton,
-  isFullscreen,
-  onToggleFullscreen,
   isPortrait = false,
 }) => {
   const t = getTranslations(settings.language);
@@ -598,29 +592,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       <Volume2 className="h-3.5 w-3.5" />
                     ) : (
                       <VolumeX className="h-3.5 w-3.5 text-amber-300" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onToggleFullscreen();
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.code === 'Space') e.preventDefault();
-                    }}
-                    title={`${isFullscreen ? t.exitFullscreen : t.fullscreen} (F)`}
-                    aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen}
-                    className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg transition-colors shrink-0 cursor-pointer touch-manipulation ${
-                      isFullscreen
-                        ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                        : 'text-[#e4f0e8]/85 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    {isFullscreen ? (
-                      <Minimize2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <Maximize2 className="h-3.5 w-3.5" />
                     )}
                   </button>
                   <button

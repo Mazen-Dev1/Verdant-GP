@@ -358,7 +358,7 @@ export class VerdantGameEngine {
       ultraWater: this.settings.waterQuality === 'ultra',
       colorGrading: this.settings.colorGrading,
     });
-    this.env?.setWaterQuality(this.settings.waterQuality === 'ultra');
+    this.env?.setWaterQuality(this.settings.polyMode !== 'lowpoly' && this.settings.waterQuality === 'ultra');
   }
 
   private applyColorGradeUniforms(): void {
@@ -1784,7 +1784,7 @@ export class VerdantGameEngine {
       evalGerstnerY(-0.46, 0.89, 52.0, 0.085, 1.78) +
       evalGerstnerY(0.78, -0.62, 34.0, 0.072, 2.24) +
       evalGerstnerY(-0.81, -0.58, 23.0, 0.056, 2.86);
-    if (this.settings.waterQuality === 'ultra') {
+    if (this.settings.polyMode !== 'lowpoly' && this.settings.waterQuality === 'ultra') {
       w +=
         evalGerstnerY(0.32, 0.95, 14.5, 0.048, 3.65) +
         evalGerstnerY(-0.92, 0.39, 10.2, 0.036, 4.45);
@@ -2258,21 +2258,24 @@ export class VerdantGameEngine {
           this.stepPlanePhysics(this.planes[i], dt);
         }
       } else {
-        // Gentle hovering during title / countdown with world-space shadow flat on water
+        // Gentle hovering during title / countdown with world-space shadow floating cleanly above waves
         for (const p of this.planes) {
           p.rig.bodyGroup.position.y = Math.sin(this.simTime * 2.2 + p.x * 0.1) * 0.32;
-          p.rig.contactShadow.position.set(p.x, 0.55, p.z);
+          const hoverWaveY = this.sampleWaveHeight(p.x, p.z, this.simTime);
+          p.rig.contactShadow.position.set(p.x, Math.max(0.55, hoverWaveY + 0.42), p.z);
           p.rig.contactShadow.rotation.set(-Math.PI / 2, p.heading, 0);
         }
       }
 
-      // Scale floating 3D Name Tags smoothly by camera distance so tags remain legible
+      // Scale floating 3D Name Tags smoothly by camera distance and keep them anchored above each jet
       for (const p of this.planes) {
         if (!p.rig.root.visible) continue;
         const dist = this.camera.position.distanceTo(p.rig.root.position);
         const s = THREE.MathUtils.clamp(dist * 0.11, 5.2, 20.0);
+        const yOff = THREE.MathUtils.clamp(2.8 + dist * 0.015, 2.9, 6.2);
+        const waveY = this.sampleWaveHeight(p.x, p.z, this.simTime);
         p.rig.nameTag.scale.set(s, s * 0.25, 1);
-        p.rig.nameTag.position.y = THREE.MathUtils.clamp(2.8 + dist * 0.015, 2.9, 6.2);
+        p.rig.nameTag.position.set(p.x, Math.max(waveY + 4.2, p.y + yOff), p.z);
       }
 
       this.updateAmbientPlanes(dt);

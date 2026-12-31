@@ -112,7 +112,7 @@ export class GraphicsEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(fov, width / height, 0.4, 1950);
+    this.camera = new THREE.PerspectiveCamera(fov, width / height, 0.6, 3600);
 
     // 3-point outdoor canyon lighting rig
     this.hemiLight = new THREE.HemisphereLight(0x7ec9ff, 0x1d5b54, 0.95);
